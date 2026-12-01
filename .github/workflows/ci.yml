@@ -24,6 +24,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             server/package-lock.json
             web/package-lock.json
 
@@ -32,11 +33,21 @@ jobs:
 
       - name: Bağımlılıklar
         run: |
+          npm ci --no-audit --no-fund
           npm ci --prefix server --omit=dev --no-audit --no-fund
           npm ci --prefix web --no-audit --no-fund
 
       - name: Sunucu sözdizimi (node --check)
-        run: for f in server/src/*.js windows/*.js tests/*.js; do node --check "$f"; done
+        run: for f in server/src/*.js windows/*.js tests/*.js tests/unit/*.js; do node --check "$f"; done
+
+      - name: Kod denetimi (ESLint)
+        run: npm run lint
+
+      - name: Tip denetimi (JSDoc + TypeScript)
+        run: npm run typecheck
+
+      - name: Birim testleri
+        run: npm run test:unit
 
       - name: Arayüz derlemesi
         run: npm run build --prefix web

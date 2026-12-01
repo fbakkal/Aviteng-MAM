@@ -19,7 +19,7 @@ function readCfg() {
 
 if (cmd === 'port') {
   let port = 4100;
-  try { port = (readCfg().server || {}).port || 4100; } catch (e) {}
+  try { port = (readCfg().server || {}).port || 4100; } catch (e) { /* config yoksa/bozuksa varsayılan port */ }
   console.log(port);
 } else if (cmd === 'setff') {
   const c = readCfg();

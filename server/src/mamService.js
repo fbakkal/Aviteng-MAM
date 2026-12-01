@@ -24,7 +24,12 @@ let lastRestartAt = 0;
 let shuttingDown = false;   // kapanis sirasinda 'coktu' alarmi verme
 let workerReady = false;    // worker 'configure' aldi ve 'ready' dedi mi
 
-let _status = {
+/**
+ * Arayüze ve /api/v1/health'e giden worker durumu.
+ * @type {{running: boolean, workerPid: number|null|undefined, lastRun: number|null, lastAction: string|null,
+ *   busy: boolean, progress: {job: string, done: number, total: number}|null, watch: boolean}}
+ */
+const _status = {
   running: false, workerPid: null, lastRun: null, lastAction: null,
   busy: false, progress: null, watch: false
 };
@@ -33,7 +38,7 @@ function status() { return { ..._status }; }
 
 function workerConfig() {
   const s = state.config.storage;
-  const t = state.config.mam.thumbnails || {};
+  const t = state.config.mam.thumbnails;
   return {
     ffmpeg: state.config.paths.ffmpeg, ffprobe: state.config.paths.ffprobe,
     mainPath: s.mainPath, localPath: s.localPath, cachePath: s.cachePath,
@@ -58,7 +63,10 @@ function startWorker() {
   _status.running = true;
   const self = worker;
 
-  worker.on('message', (msg) => {
+  /**
+   * Worker'dan gelen mesaj: boot | ready | log | progress | fsChange | <iş sonucu (jobId ile)>
+   */
+  worker.on('message', (/** @type {any} */ msg) => {
     if (!msg || !msg.type) return;
     if (worker !== self) return;   // kapanmakta olan eski worker'dan gelen mesaj
     if (msg.type === 'boot') { self.send({ type: 'configure', cfg: workerConfig() }); return; }

@@ -14,13 +14,14 @@ const { spawn } = require('child_process');
 const express = require('express');
 
 const configModule = require('./config');
-const { state, pushLog } = require('./state');
+const { state } = require('./state');
 const mam = require('./mam');
 const mamService = require('./mamService');
 const { ensureLocalAsset } = require('./assetResolver');
 const auth = require('./auth');
 const logger = require('./logger');
 const wsHub = require('./wsHub');
+const { parseRange } = require('./httpRange');
 
 const VERSION = require('../package.json').version;
 
@@ -137,7 +138,7 @@ function requirePerm(perm) {
 app.post('/api/login', (req, res) => {
   const { username, password } = req.body || {};
   const r = auth.login(username, password, req.ip || 'unknown');
-  if (!r.ok) {
+  if (!r.ok || !r.user) {
     logger.warn(`Başarısız giriş: ${String(username || '').slice(0, 40)} (${req.ip})${r.locked ? ' [kilitli]' : ''}`, 'auth');
     return res.status(r.locked ? 429 : 401).json({ ok: false, message: r.message });
   }
@@ -273,23 +274,14 @@ function sendMedia(req, res) {
     rs.pipe(res);
   };
 
-  const range = req.headers.range;
-  const m = range ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
-  if (!m || (!m[1] && !m[2])) {
+  const r = parseRange(req.headers.range, stat.size);
+  if ('full' in r) {
     // Aralık yok ya da tanınmayan biçim (ör. çoklu aralık): tüm dosya.
     res.writeHead(200, { 'Content-Length': stat.size, 'Content-Type': mime, 'Accept-Ranges': 'bytes' });
     return stream();
   }
-  let start, end;
-  if (!m[1]) {
-    // Sonek aralık: "bytes=-500" -> son 500 bayt
-    start = Math.max(0, stat.size - parseInt(m[2], 10));
-    end = stat.size - 1;
-  } else {
-    start = parseInt(m[1], 10);
-    end = m[2] ? Math.min(parseInt(m[2], 10), stat.size - 1) : stat.size - 1;
-  }
-  if (start >= stat.size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); return res.end(); }
+  if ('unsatisfiable' in r) { res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); return res.end(); }
+  const { start, end } = r;
   res.writeHead(206, {
     'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Accept-Ranges': 'bytes',
     'Content-Length': end - start + 1, 'Content-Type': mime
@@ -418,7 +410,7 @@ function checkTool(bin) {
       const p = spawn(bin, ['-version'], { windowsHide: true });
       const t = setTimeout(() => { try { p.kill(); } catch (e) { /* süreç zaten bitmiş */ } finish({ ok: false, error: 'zaman aşımı' }); }, 8000);
       p.stdout.on('data', (d) => { out += d.toString(); });
-      p.on('error', (e) => { clearTimeout(t); finish({ ok: false, error: e.code === 'ENOENT' ? 'bulunamadı' : e.message }); });
+      p.on('error', (/** @type {NodeJS.ErrnoException} */ e) => { clearTimeout(t); finish({ ok: false, error: e.code === 'ENOENT' ? 'bulunamadı' : e.message }); });
       p.on('close', (code) => {
         clearTimeout(t);
         const first = out.split('\n')[0] || '';
@@ -476,14 +468,14 @@ function scheduleRescan() {
 }
 
 // Ayarlar kaydedilince: klasörleri oluştur, kontrolleri yenile, zamanlayıcıyı kur.
-wsHub._onSettingsSaved = () => {
+wsHub.onSettingsSaved(() => {
   for (const d of [state.config.storage.cachePath, state.config.storage.localPath]) {
     try { fs.mkdirSync(d, { recursive: true }); } catch (e) { logger.error(`Klasör oluşturulamadı: ${d} (${e.message})`, 'system', null, { err: e }); }
   }
   checkStorage();
   checkTools().then(() => hub.broadcast());
   scheduleRescan();
-};
+});
 
 // ------------------------------------------------------------------ başlat
 checkStorage();
@@ -492,7 +484,7 @@ setInterval(() => { checkStorage(); hub.broadcast(); }, 60 * 1000);
 const PORT = Number(process.env.PORT) || state.config.server.port;
 const HOST = process.env.HOST || state.config.server.host || '0.0.0.0';
 
-server.on('error', (e) => {
+server.on('error', (/** @type {NodeJS.ErrnoException} */ e) => {
   if (e.code === 'EADDRINUSE') console.error(`\n[HATA] Port ${PORT} kullanımda. config.json > server.port değerini değiştirin.\n`);
   else console.error(`\n[HATA] Sunucu başlatılamadı: ${e.message}\n`);
   process.exit(1);
@@ -524,4 +516,4 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 process.on('uncaughtException', (e) => { logger.error(`Beklenmeyen hata: ${e.message}`, 'system', null, { err: e }); });
-process.on('unhandledRejection', (e) => { logger.error(`Yakalanmamış promise hatası: ${e && e.message ? e.message : e}`, 'system', null, { err: e }); });
+process.on('unhandledRejection', (/** @type {any} */ e) => { logger.error(`Yakalanmamış promise hatası: ${e && e.message ? e.message : e}`, 'system', null, { err: e }); });

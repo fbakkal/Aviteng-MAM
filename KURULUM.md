@@ -260,7 +260,21 @@ ve `logs`'a dokunmayın. Sonra `schtasks /Run /TN PlayoutMAM` veya `servis-kur.b
 | Yeni dosyalar görünmüyor | **Ana Depoyu Tara**. Ağ paylaşımıysa Ayarlar > MAM > Periyodik tarama açın. |
 | Sayfa açılmıyor (başka PC'den) | Güvenlik duvarında 4100 açık mı? `config.json > server.host` = `0.0.0.0` mı? |
 | "Port 4100 kullanımda" | Başka bir örnek çalışıyor olabilir (`durdur.bat`) ya da `config.json > server.port` değiştirin. |
+| Kullanıcı "hata kodu: 7f3a9c" gibi bir mesaj aldı | Loglar ekranında kodu arayın ya da koda tıklayın: o işlemin tüm adımları görünür. Sunucuda: `grep 7f3a9c /var/log/playout-mam/mam-*.log` |
+| Bir sorunun sebebi loglarda görünmüyor | Ayarlar > Genel > Log seviyesi: **debug**, sorunu tekrarlayın, Loglar ekranına bakın; sonra **info**'ya geri alın. |
+| Destek isteyeceğim | Ayarlar > Genel > **Tanı paketi indir** dosyasını gönderin (parolalar ve anahtarlar gizlenmiştir). |
 | Linux servis başlamıyor | `journalctl -u playout-mam -n 50` |
 | Windows servis başlamıyor | `logs\servis-konsol.log` · Görev Zamanlayıcı > PlayoutMAM > Geçmiş |
 | Çok fazla hatalı giriş | 1 dakika bekleyin. |
 | Parolayı unuttum | Sunucuyu durdurun, `config.json` içinde ilgili kullanıcının `hash` değerini `""` yapın; açılışta parola kullanıcı adına sıfırlanır (admin → admin). Hemen değiştirin. |
+
+### Log dosyalarını komut satırından okumak
+
+Loglar satır başına bir JSON nesnesidir; `jq` ile süzülür (`sudo apt install jq`):
+```bash
+cd /var/log/playout-mam
+jq -c 'select(.level=="error")' mam-2026-12-01.log            # günün hataları
+jq -c 'select(.reqId=="7f3a9c")' mam-*.log                     # bir işlemin tüm adımları
+jq -r 'select(.actor=="ayse") | "\(.time) \(.message)"' mam-*.log   # bir kullanıcının işlemleri
+jq -r 'select(.ffmpeg) | "\(.file)\n  \(.ffmpeg)"' mam-*.log       # ffmpeg hataları
+```

@@ -14,6 +14,7 @@ Kod içi tanımlayıcılar (fonksiyon/değişken adları) İngilizce kalabilir.
 ```bash
 git clone https://github.com/fbakkal/Aviteng-MAM.git
 cd Aviteng-MAM
+npm ci                     # geliştirme araçları: ESLint, TypeScript (tip denetimi)
 npm ci --prefix server
 npm ci --prefix web
 ```
@@ -30,13 +31,25 @@ Kendi ana deponuzu göstermek için `config.ornek.json`'ı `config.json` olarak 
 ## Her değişiklikten önce
 
 ```bash
-for f in server/src/*.js; do node --check "$f"; done   # sözdizimi
-npm run build --prefix web                             # arayüz derlenebiliyor mu
-shellcheck linux/*.sh scripts/*.sh                     # betikler
-node tests/e2e.js                                      # uçtan uca (37 kontrol)
+npm run check                    # ESLint + tip denetimi + birim testleri (~5 sn)
+node tests/e2e.js                # uçtan uca, gerçek ffmpeg klipleriyle (~30 sn)
+npm run build --prefix web       # arayüz derlenebiliyor mu
+shellcheck linux/*.sh scripts/*.sh
 ```
 Aynı adımlar GitHub Actions'ta her push ve pull request'te otomatik çalışır (`.github/workflows/ci.yml`).
 Arayüz değiştiyse tarayıcıda giriş → Medya → detay → Ayarlar → Loglar akışını elle de deneyin.
+
+## Kod yazarken
+
+- **Tipler JSDoc ile yazılır** (`/** @param {string} relPath */`); `npm run typecheck` denetler.
+  Paylaşılan tipler: `state.js` (Asset, MamConfig), worker mesajları `mamWorker.js` (WorkerRequest).
+- **Yeni davranışa birim testi** (`tests/unit/*.test.js`, `node:test`); uçtan uca akışı
+  etkiliyorsa `tests/e2e.js`'e kontrol.
+- **Loglama:** `const log = logger.child('modul')` → `log.warn('ne oldu', { assetId, file, err })`.
+  Mesaj Türkçe ve kendi başına anlaşılır olsun; bağlamı (dosya, klip, süre) alanlara koyun.
+  İşlem kimliği ve kullanıcı kendiliğinden eklenir. Boş `catch` yazmayın.
+- **Hata kullanıcıya dönüyorsa** kodu da dönsün: REST'te `serverError(res, err, 'ne başarısız')`,
+  WebSocket'te komut işleyicisi hatayı yakalar ve kodu bildirir.
 
 ## Tasarım kuralları (bozmayın)
 

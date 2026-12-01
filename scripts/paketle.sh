@@ -63,6 +63,8 @@ tar -C "$KOK" -cf - \
   --exclude='./cache' --exclude='./logs' --exclude='./storage' \
   --exclude='./web/node_modules' --exclude='./.git' --exclude='./dist' \
   --exclude='./runtime' --exclude='./windows/.durdur' --exclude='*.log' \
+  --exclude='./node_modules' --exclude='./package.json' --exclude='./package-lock.json' \
+  --exclude='./eslint.config.js' --exclude='./tsconfig.json' --exclude='./.github' \
   --exclude='*.tmp' --exclude='*.bak' --exclude='*.part' \
   . | tar -C "$GECICI/playout-mam" -xf -
 rm -f "$HEDEF"

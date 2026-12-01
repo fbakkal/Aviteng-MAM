@@ -204,8 +204,9 @@ function knownRelPath(relPath) {
 }
 
 function setMeta(relPath, input) {
-  const { patch, error } = cleanMetaPatch(input);
-  if (error) throw new Error(error);
+  const r = cleanMetaPatch(input);
+  if (r.error || !r.patch) throw new Error(r.error || 'Geçersiz metadata.');
+  const patch = r.patch;
   const current = state.mamMeta[relPath] || emptyMeta();
   // rights alt-nesnesini sığ birleştir (patch kısmi gelebilir)
   const merged = { ...current, ...patch };
@@ -261,6 +262,7 @@ function createSubclip({ parentId, inSec, outSec, name }) {
     ? name.trim()
     : `${parent.name.replace(/\.[a-zA-Z0-9]+$/, '')}_SUB${String(state.localAssets.filter((a) => a.isSubclip && a.parentId === parentId).length + 1).padStart(2, '0')}`;
 
+  /** @type {import('./state').Asset} */
   const sub = {
     id: id(),
     isSubclip: true,

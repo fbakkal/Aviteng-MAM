@@ -62,7 +62,7 @@ async function stopServer() {
 }
 async function waitHealth() {
   for (let i = 0; i < 100; i++) {
-    try { const r = await fetch(BASE + '/api/health'); if (r.ok) return r.json(); } catch (e) {}
+    try { const r = await fetch(BASE + '/api/health'); if (r.ok) return r.json(); } catch (e) { /* sunucu henüz açılmadı, tekrar dene */ }
     await sleep(100);
   }
   throw new Error('sunucu açılmadı');

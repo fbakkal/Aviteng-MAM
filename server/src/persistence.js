@@ -68,6 +68,7 @@ function localIdFor(relPath) {
 // Subclip'ler ve devam eden kopyalamalar KORUNUR (üzerine yazılmaz).
 function loadLocalStorage() {
   const base = state.config.storage.localPath;
+  /** @type {import('./state').Asset[]} */
   const restored = [];
 
   // Mevcut durumdan korunacaklar: subclip'ler ve henüz diske inmemiş kopyalar.
@@ -113,17 +114,19 @@ function loadLocalStorage() {
     if (!indexByRel.has(k)) indexByRel.set(k, i);   // ilk kayıt (eski davranış)
   }
   const norm = (s) => String(s || '').replace(/\.[a-zA-Z0-9]+$/, '').replace(/[_\s-]+/g, ' ').trim().toLocaleLowerCase('tr-TR');
-  let mainByRel = null;
-  let mainByName = null;
+  // Ana depo eşleme tabloları yalnızca gerekirse (sourceId'siz klip varsa) kurulur.
+  /** @type {Map<string, import('./state').Asset>} */
+  const mainByRel = new Map();
+  /** @type {Map<string, import('./state').Asset>} */
+  const mainByName = new Map();
+  let mainBuilt = false;
   const mainLookup = () => {
-    if (!mainByRel) {
-      mainByRel = new Map();
-      mainByName = new Map();
-      for (const x of state.mainAssets) {
-        mainByRel.set(x.relPath, x);
-        const n = norm(x.name);
-        if (!mainByName.has(n)) mainByName.set(n, x);   // ilk eşleşme (eski davranış)
-      }
+    if (mainBuilt) return;
+    mainBuilt = true;
+    for (const x of state.mainAssets) {
+      mainByRel.set(x.relPath, x);
+      const n = norm(x.name);
+      if (!mainByName.has(n)) mainByName.set(n, x);   // ilk eşleşme (eski davranış)
     }
   };
   for (const item of restored) {

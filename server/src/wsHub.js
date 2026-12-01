@@ -119,7 +119,11 @@ function fullStateMessage(canSettings, catalog) {
 
 function attach(server) {
   const wss = new WebSocketServer({ noServer: true });
-  const clients = new Set(); // { ws, token }
+  const clients = new Set();
+  // Bağlantı başına bilgi: oturum belirteci ve istemcinin aldığı son katalog sürümü.
+  /** @type {WeakMap<object, {token: string, cv: number}>} */
+  const conn = new WeakMap();
+  const tokenOf = (/** @type {object} */ ws) => (conn.get(ws) || { token: '' }).token;
 
   // Yükseltme (upgrade) aşamasında oturumu doğrula: oturumsuz bağlantı reddedilir.
   server.on('upgrade', (req, socket, head) => {
@@ -132,7 +136,7 @@ function attach(server) {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      ws._token = token;
+      conn.set(ws, { token, cv: -1 });
       wss.emit('connection', ws, req);
     });
   });
@@ -163,14 +167,15 @@ function attach(server) {
       };
       for (const ws of clients) {
         if (ws.readyState !== ws.OPEN) continue;
-        const s = auth.verify(ws._token);
+        const s = auth.verify(tokenOf(ws));
         if (!s) { try { ws.close(4401, 'Oturum süresi doldu'); } catch (e) { /* bağlantı zaten kapalı */ } continue; }
         // Tamponu dolmuş (yavaş bağlantı) istemciye yığma; sürüm takibi sayesinde
         // bir sonraki yayında eksik katalogu alır.
         if (ws.bufferedAmount > 8 * 1024 * 1024) continue;
-        const needFull = ws._cv !== catalogVersion;
+        const meta = conn.get(ws);
+        const needFull = !meta || meta.cv !== catalogVersion;
         ws.send(msg(hasPerm(s, 'settings'), needFull));
-        if (needFull) ws._cv = catalogVersion;
+        if (needFull && meta) meta.cv = catalogVersion;
       }
     }, 250);
   }
@@ -181,18 +186,19 @@ function attach(server) {
 
   wss.on('connection', (ws) => {
     clients.add(ws);
-    const s0 = auth.verify(ws._token);
+    const s0 = auth.verify(tokenOf(ws));
     ws.send(fullStateMessage(hasPerm(s0, 'settings')));
     // Az önce güncel katalog gönderildi. Henüz yayınlanmamış bir değişiklik varsa
     // sonraki yayında sürüm artacağı için bu istemci de onu alır.
-    ws._cv = catalogVersion;
+    const m0 = conn.get(ws);
+    if (m0) m0.cv = catalogVersion;
     ws.on('close', () => clients.delete(ws));
 
     ws.on('message', async (raw) => {
       let msg;
-      try { msg = JSON.parse(raw); } catch (e) { logger.debug(`Geçersiz WebSocket mesajı yok sayıldı (${e.message})`, 'ws'); return; }
+      try { msg = JSON.parse(String(raw)); } catch (e) { logger.debug(`Geçersiz WebSocket mesajı yok sayıldı (${e.message})`, 'ws'); return; }
 
-      const session = auth.verify(msg.token || ws._token);
+      const session = auth.verify(msg.token || tokenOf(ws));
       if (!session) { try { ws.close(4401, 'Oturum süresi doldu'); } catch (e) { /* bağlantı zaten kapalı */ } return; }
 
       const need = REQUIRED[msg.type];
@@ -212,7 +218,7 @@ function attach(server) {
           const d = DESCRIBE[msg.type];
           if (d) logger.info(d(msg), 'mam', null, { cmd: msg.type });
           else logger.debug(`Komut: ${msg.type}`, 'ws', null, { cmd: msg.type });
-          await handle(msg, ws, session);
+          await handle(msg, ws);
         } catch (e) {
           logger.error(`İşlem hatası (${msg.type}): ${e.message}`, 'ws', null, { cmd: msg.type, err: e, durMs: Date.now() - t0 });
           notice(ws, 'error', `İşlem başarısız: ${e.message} (hata kodu: ${reqId})`);
@@ -300,7 +306,7 @@ function attach(server) {
           logger.configure(c.logging);   // yeniden başlatmadan geçerli
         }
         configModule.save(c);
-        if (module.exports._onSettingsSaved) module.exports._onSettingsSaved();
+        if (settingsSavedHook) settingsSavedHook();
         mamService.restart(broadcast);   // yeni yollarla katalog yeniden kurulur
         notice(ws, 'info', 'Ayarlar kaydedildi; MAM servisi yeni ayarlarla yeniden başlatıldı.');
         break;
@@ -309,7 +315,7 @@ function attach(server) {
       case 'CREATE_USER':
       case 'UPDATE_USER': {
         const r = auth.upsertUser(msg.user || {});
-        if (!r.ok) notice(ws, 'error', r.message);
+        if (!r.ok || !r.user) notice(ws, 'error', r.message || 'Kullanıcı kaydedilemedi.');
         else notice(ws, 'info', `Kullanıcı kaydedildi: ${r.user.username}`);
         break;
       }
@@ -348,4 +354,10 @@ function attach(server) {
   return { broadcast, clientCount: () => clients.size };
 }
 
-module.exports = { attach, setRuntimeInfo, parseCookies, hasPerm, maskKey, sanitizedConfig };
+// Ayarlar kaydedilince çağrılacak fonksiyon (server.js bağlar: klasörler, kontroller, zamanlayıcı).
+/** @type {(() => void) | null} */
+let settingsSavedHook = null;
+/** @param {() => void} fn */
+function onSettingsSaved(fn) { settingsSavedHook = fn; }
+
+module.exports = { attach, setRuntimeInfo, parseCookies, hasPerm, maskKey, sanitizedConfig, onSettingsSaved };

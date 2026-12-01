@@ -12,7 +12,7 @@ Yayın kuruluşları için bağımsız, VM'e kurulabilen, yayıncılık standart
 Medya Varlık Yönetimi (MAM) sistemi. Başlangıçta bir playout otomasyonunun (CiB) parçasıydı;
 1.0.0 ile ayrı ürün oldu. Playout ile ileride REST API üzerinden konuşacak.
 
-## Bugünkü durum — v1.0.1
+## Bugünkü durum — v1.0.2
 
 - Ana depo (NAS/SAN) salt-okunur taranır; local depoya güvenli aktarım (`.part`, 2'li kuyruk).
 - ffprobe ile süre, ffmpeg ile thumbnail — ayrı worker sürecinde; watch folder.
@@ -22,6 +22,11 @@ Medya Varlık Yönetimi (MAM) sistemi. Başlangıçta bir playout otomasyonunun 
 - Arayüz: Medya, Loglar, Ayarlar, Kılavuz (Türkçe).
 - Kurulum: Windows (taşınabilir Node+ffmpeg, zamanlanmış görev servisi) ve Linux (systemd).
 - Veri: JSON dosyaları, atomik yazma + `.bak` kurtarma.
+- Loglama (1.0.2): JSON satır log, işlem kimliği (reqId, AsyncLocalStorage, worker'a kadar),
+  kullanıcıya "hata kodu", ffmpeg stderr, 30 gün saklama, Loglar ekranında gün/kimlik süzme,
+  tanı paketi. Ayrıntı: `docs/MIMARI.md` §7.
+- Kod güvenliği (1.0.2): ESLint, JSDoc + tsc (strictNullChecks), node:test birim testleri,
+  hepsi CI'da. Kural: boş catch yok, yeni davranışa test.
 - Doğrulanmış: 20.000 klipte liste 181 ms, ~154 MB bellek; Linux'ta temiz kurulum/güncelleme/kaldırma.
   1.0.1: 20.000 ana + 20.000 local klipte katalog açılışı 0,4 sn (1.0.0'da 60 sn+).
 - Doğrulanmamış: Windows scriptleri gerçek Windows'ta çalıştırılmadı.
@@ -68,7 +73,8 @@ KURULUM.md  SISTEM-GEREKSINIMLERI-VM.md  API.md  CHANGELOG.md  config.ornek.json
 - Windows `.bat` dosyalarında Türkçe karakter yok (ASCII), CRLF; `.ps1` UTF-8 BOM — paketleme betiği halleder.
 - Sürüm: `server/package.json` + `CHANGELOG.md`; paket `bash scripts/paketle.sh`.
 - Git: GitHub `fbakkal/Aviteng-MAM`; `main` + özellik dalları; commit/push yalnızca istenince.
-- Test: `node tests/e2e.js` (CI'da da çalışır).
+- Test: `npm run check` (lint + tip + birim) ve `node tests/e2e.js`; CI ikisini de çalıştırır.
+- **Her değişiklikten sonra GitHub'a gönderilir** (kullanıcı isteği).
 
 ## Bilinen teknik borç
 

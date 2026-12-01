@@ -12,6 +12,27 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+/**
+ * Ana süreçten gelen iş/komut mesajı (mamService.job gönderir).
+ * @typedef {object} WorkerRequest
+ * @property {'configure'|'thumb'|'probeInfo'|'probeDurations'|'thumbs'|'shutdown'} type
+ * @property {number} [jobId]
+ * @property {{reqId?: string, user?: string|null}} [ctx]  işi başlatan işlemin bağlamı
+ * @property {any} [cfg]                 configure: worker ayarları
+ * @property {ThumbItem} [item]          thumb
+ * @property {string} [filePath]         probeInfo
+ * @property {Array<any>} [items]        probeDurations: {key, filePath}[]; thumbs: ThumbItem[]
+ * @property {number} [concurrency]
+ */
+/**
+ * @typedef {object} ThumbItem
+ * @property {string} key
+ * @property {string} srcPath
+ * @property {string} outPath
+ * @property {number} seekSec
+ * @property {boolean} isImage
+ */
+
 let cfg = null;           // { ffmpeg, ffprobe, mainPath, localPath, cachePath, thumb:{width,quality,atSec}, watch }
 const watchers = new Map();
 let watchDebounce = null;
@@ -247,7 +268,7 @@ function stopWatch(label) {
 }
 
 // ---------- IPC ----------
-process.on('message', async (msg) => {
+process.on('message', async (/** @type {WorkerRequest} */ msg) => {
   if (!msg || !msg.type) return;
 
   if (msg.type === 'configure') {
@@ -262,8 +283,9 @@ process.on('message', async (msg) => {
 
   // Tek klip, talep üzerine (arayüz/API thumbnail isteği). İlerleme yayınlamaz.
   if (msg.type === 'thumb') {
-    const r = await onDemand(() => makeThumb(msg.item));
-    if (r && !r.ok) log('warn', `Thumbnail üretilemedi: ${msg.item.srcPath}`, { file: msg.item.srcPath, ffmpeg: r.error }, msg.ctx);
+    const item = /** @type {ThumbItem} */ (msg.item);
+    const r = await onDemand(() => makeThumb(item));
+    if (r && !r.ok) log('warn', `Thumbnail üretilemedi: ${item.srcPath}`, { file: item.srcPath, ffmpeg: r.error }, msg.ctx);
     send({ type: 'thumbResult', jobId: msg.jobId, ok: !!(r && r.ok) });
     return;
   }
@@ -280,7 +302,7 @@ process.on('message', async (msg) => {
     const t0 = Date.now();
     const results = [];
     const failures = [];
-    await runQueue(msg.items, async (it) => {
+    await runQueue(msg.items || [], async (it) => {
       const r = await probeDuration(it.filePath);
       if (!r.duration) failures.push({ file: it.filePath, error: r.error });
       results.push({ key: it.key, duration: r.duration });
@@ -298,7 +320,7 @@ process.on('message', async (msg) => {
     const t0 = Date.now();
     const okKeys = [];
     const failures = [];
-    await runQueue(msg.items, async (it) => {
+    await runQueue(msg.items || [], async (it) => {
       const r = await makeThumb(it);
       if (r.ok) okKeys.push(it.key);
       else failures.push({ file: it.srcPath, error: r.error });
@@ -306,7 +328,7 @@ process.on('message', async (msg) => {
       send({ type: 'progress', job: 'thumbs', done, total });
     }, msg.ctx);
     reportFailures('Thumbnail', failures, msg.ctx);
-    log('debug', `Thumbnail işi bitti: ${okKeys.length}/${msg.items.length}`, { durMs: Date.now() - t0 }, msg.ctx);
+    log('debug', `Thumbnail işi bitti: ${okKeys.length}/${(msg.items || []).length}`, { durMs: Date.now() - t0 }, msg.ctx);
     send({ type: 'thumbsResult', jobId: msg.jobId, okKeys });
     return;
   }
@@ -325,10 +347,10 @@ process.on('disconnect', () => {
   process.exit(0);
 });
 
-process.on('uncaughtException', (e) => {
+process.on('uncaughtException', (/** @type {Error} */ e) => {
   log('error', `MAM worker hatası: ${e.message}`, { stack: e.stack });
 });
-process.on('unhandledRejection', (e) => {
+process.on('unhandledRejection', (/** @type {any} */ e) => {
   log('error', `MAM worker promise hatası: ${e && e.message ? e.message : e}`, { stack: e && e.stack });
 });
 

@@ -2,7 +2,10 @@
 
 Sürümleme: [anlamsal sürümleme](https://semver.org/lang/tr/) — `ANA.ALT.YAMA`.
 
-## Yayınlanmamış
+## 1.0.2 — 2026-12-01
+
+Uzun süreli bakım için altyapı: hataların kaynağını bulmayı sağlayan loglama ve kodda
+otomatik güvenlik ağı. Veri biçimi geriye uyumlu; 1.0.0/1.0.1 düz metin logları da okunur.
 
 ### Eklenenler
 - GitHub deposu: MIT lisansı, CI (her push'ta sözdizimi, derleme, shellcheck, Windows
@@ -29,6 +32,12 @@ Sürümleme: [anlamsal sürümleme](https://semver.org/lang/tr/) — `ANA.ALT.YA
 - **Tanı paketi** (`/api/diagnostics`, Ayarlar'dan indirilir): sürüm, sistem bilgisi,
   parolaları/anahtarları gizlenmiş ayarlar, çalışma durumu ve son 3 günün logu.
 - Merkezi HTTP hata yakalayıcı; bozuk JSON gövdesine 400.
+- **Kod denetimi (ESLint)**, **tip denetimi** (JSDoc + `tsc --checkJs`, `strictNullChecks`
+  açık; kod düz JavaScript kalır, derleme adımı yok) ve **34 birim testi** (`node:test`):
+  Range ayrıştırma, kimlik türetme, metadata doğrulama, yetki kuralları, atomik JSON,
+  loglayıcı. Hepsi CI'da her push'ta çalışır. Geliştirme araçları kökteki `package.json`'da;
+  dağıtım paketine girmez.
+- `linux/db-kur.sh`, CONTRIBUTING, GitHub şablonları (aşağıda).
 
 ### Değişenler
 - Sessizce yutulan 34 hata (`catch (e) {}`) kaldırıldı: her biri ya bağlamıyla loglanıyor ya
@@ -36,6 +45,8 @@ Sürümleme: [anlamsal sürümleme](https://semver.org/lang/tr/) — `ANA.ALT.YA
 - Eşzamanlı komutlarda kullanıcı adının loglarda karışabildiği global `state._actor`
   kaldırıldı; kullanıcı işlem bağlamından gelir.
 - Boş (0 bayt) dosyalar süre ölçümüne gönderilmez (her taramada uyarı üretiyordu).
+- WebSocket bağlantı bilgisi nesneye eklenen alanlar yerine `WeakMap`'te; ayar kaydı
+  kancası `wsHub.onSettingsSaved()`; Range ayrıştırma `httpRange.js` modülünde.
 - `SISTEM-GEREKSINIMLERI-VM.md`: Ubuntu Server 26.04 LTS önerisi, test (tek VM) ve üretim
   (MAM VM + PostgreSQL 18 VM) boyutları, 5432 portu, sanallaştırma disk/denetleyici notları.
 - Yol haritası: PostgreSQL Faz 3'ten Faz 1'in başına (v1.1) alındı.

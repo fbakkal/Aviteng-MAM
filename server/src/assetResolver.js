@@ -16,6 +16,7 @@ function ensureLocalAsset(mainAsset, onProgress) {
     return existing;
   }
 
+  /** @type {import('./state').Asset} */
   const local = {
     // Kimlik relPath'ten TURETILIR (persistence.localIdFor ile ayni sema).
     // Boylece transferde verilen kimlik ile yeniden baslatmada diskten

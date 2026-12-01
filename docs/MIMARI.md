@@ -1,6 +1,6 @@
 # Playout MAM — Mimari
 
-Sürüm 1.0.1 itibarıyla sistemin nasıl çalıştığı, neden böyle tasarlandığı ve bilinen
+Sürüm 1.0.2 itibarıyla sistemin nasıl çalıştığı, neden böyle tasarlandığı ve bilinen
 sınırları. Kodda büyük bir değişiklik yapıldığında bu belge de güncellenir.
 
 ---
@@ -52,7 +52,9 @@ IPC kopunca kendini kapatır (Windows alt süreçleri otomatik öldürmez).
 | `mamService.js` | worker yönetimi, katalog yükleme, zenginleştirme (süre/thumbnail), yeniden başlatma |
 | `mamWorker.js` | ayrı süreç: ffprobe, thumbnail (kısa klip yedekli kare), watch folder |
 | `safeJson.js` | kritik dosyalar için atomik yazma + bozulmada .bak'tan kurtarma |
-| `logger.js` | günlük log dosyası + bellek halkası, kullanıcı (actor) alanı |
+| `logger.js` | yapısal JSON log, işlem kimliği (AsyncLocalStorage), saklama süresi, gün okuma |
+| `httpRange.js` | HTTP Range ayrıştırma (önizleme akışı) |
+| `types.d.ts` | yalnızca tip denetimi için tanımlar (çalışma anında yüklenmez) |
 
 Arayüz (web/src): `App.jsx` (kabuk, uyarılar, bildirimler), `MamPanel.jsx` (katalog,
 detay, metadata, subclip), `SettingsPanel.jsx`, `LogPanel.jsx`, `HelpPanel.jsx`,
@@ -113,10 +115,48 @@ Tamponu 8 MB'ı aşan (yavaş) istemciye o turda gönderim yapılmaz.
 ## 6. HTTP uçları
 
 Arayüz: `/api/login`, `/api/logout`, `/api/me`, `/api/logs`, `/api/thumb/:id`,
-`/api/probe/:id`, `/api/media/:id`. İzleme: `/api/health` (kimliksiz, hassas bilgi yok).
+`/api/probe/:id`, `/api/media/:id`, `/api/diagnostics` (tanı paketi, `settings` yetkisi). İzleme: `/api/health` (kimliksiz, hassas bilgi yok).
 Entegrasyon: `/api/v1/...` — ayrıntı `API.md`.
 
-## 7. Bilinen sınırlar ve teknik borç
+## 7. Loglama ve hata ayıklama
+
+**Biçim.** `logs/mam-YYYY-MM-DD.log`, her satır bir JSON nesnesi:
+```json
+{"time":"2026-12-01T13:42:26.676Z","level":"warn","source":"worker","message":"Thumbnail üretilemedi: /mnt/arsiv/PROGRAM/x.mp4",
+ "actor":"ayse","reqId":"7f3a9c","file":"/mnt/arsiv/PROGRAM/x.mp4","ffmpeg":"moov atom not found ..."}
+```
+Sabit alanlar: `time`, `level` (debug/info/warn/error), `source` (mam, worker, http, ws,
+auth, api, content, system), `message`, `actor` (kullanıcı ya da `api:<anahtar>`), `reqId`.
+Ek alanlar olaya göre: `assetId`, `file`, `ffmpeg`/`ffprobe` (aracın hata çıktısı), `durMs`,
+`cmd`, `status`, `err` ({message, code, stack}).
+
+**İşlem kimliği (reqId).** Her HTTP isteği ve WebSocket komutu 6 haneli bir kimlik alır
+(`logger.runWith`). Node'un `AsyncLocalStorage`'ı sayesinde o işin içinden — `await`'lerden
+sonra da — yazılan her log bu kimliği ve kullanıcıyı kendiliğinden taşır. Worker'a giden
+işler kimliği mesajla (`ctx`) götürür, worker logları aynı kimlikle döner. Açılış, watch
+folder ve periyodik taramalar da kendi kimliğini alır.
+
+Kullanıcıya dönen hatalarda kimlik görünür ("hata kodu: 7f3a9c"); REST yanıtında `errorId`
+alanı ve her yanıtta `X-Request-Id` başlığı vardır. Bir hata bildirildiğinde:
+Loglar ekranında koda tıklayın ya da sunucuda `grep 7f3a9c /var/log/playout-mam/mam-*.log`.
+
+**Kurallar (kodda).**
+- Boş `catch` yasak (ESLint `no-empty`): hata ya loglanır ya da neden yok sayıldığı yorumla yazılır.
+- Harici araç (ffmpeg/ffprobe) başarısız olursa stderr'in son ~1,5 KB'ı loga eklenir.
+- Toplu işlerde başarısız dosyalar özetlenir (ilk 20 örnek warn, tamamı debug).
+- HTTP erişim logu debug seviyesindedir; 5xx yanıtlar error.
+- Yeni log yazarken: `const log = logger.child('modul'); log.warn('mesaj', { assetId, err })`.
+
+**Saklama.** `logging.keepDays` (varsayılan 30) günden eski dosyalar açılışta ve 6 saatte
+bir silinir. Seviye ve saklama süresi Ayarlar > Genel'den yeniden başlatmadan değişir.
+
+**Tanı paketi.** Ayarlar > Genel > "Tanı paketi indir" (`/api/diagnostics`): sürüm, işletim
+sistemi, bellek, parolaları/anahtarları maskelenmiş ayarlar, çalışma durumu ve son 3 günün
+logu tek gzip JSON dosyasında.
+
+**Değişiklik geçmişi** (kim neyi değiştirdi) teknik logdan ayrıdır; v1.1'de veritabanında tutulacak.
+
+## 8. Bilinen sınırlar ve teknik borç
 
 | Konu | Etki | Plan |
 |---|---|---|
@@ -127,14 +167,17 @@ Entegrasyon: `/api/v1/...` — ayrıntı `API.md`.
 | HTTP (TLS yok) | iç ağ dışına açılmamalı | ters vekil (şimdi) / yerleşik HTTPS (Faz 3) |
 | Değişiklik geçmişi yok | kim neyi değiştirdi yalnızca logda | denetim izi (Faz 2) |
 
-## 8. Test yaklaşımı
+## 9. Test yaklaşımı
 
-Her değişiklikten sonra:
-1. `node --check` ile tüm sunucu dosyaları; arayüz `vite build` (gerçek derleyici).
-2. Gerçek ffmpeg ile üretilmiş test klipleriyle sunucuyu başlatıp uçtan uca senaryolar:
-   giriş, yetki reddi, aktarım (`.part` kalmamalı), thumbnail, API anahtarı.
-3. Ölçek: 20.000 dosyalık sentetik arşivle tarama süresi, bellek, mesaj boyutları.
-4. Arayüz: Playwright ile gerçek tarayıcıda giriş → medya → ayarlar → loglar.
-5. Linux kurulumu: zip'ten temiz kurulum → servis kullanıcısıyla çalıştırma →
-   güncelleme (veri korunmalı) → kaldırma. Windows scriptleri: parantez dengesi denetimi;
-   gerçek Windows'ta henüz çalıştırılmadı.
+Hepsi GitHub Actions'ta her push'ta çalışır (Node 22 ve 24):
+
+| Katman | Komut | Ne yakalar |
+|---|---|---|
+| Kod denetimi | `npm run lint` (ESLint) | boş catch, kullanılmayan değişken, `==`, `var` ... |
+| Tip denetimi | `npm run typecheck` | JSDoc tipleri `tsc --checkJs` ile; `strictNullChecks` açık. Kod düz JavaScript kalır, derleme adımı yok. |
+| Birim testleri | `npm run test:unit` (`node:test`) | Range ayrıştırma, kimlik türetme, metadata doğrulama, yetki kuralları, atomik JSON, loglayıcı |
+| Uçtan uca | `node tests/e2e.js` | gerçek ffmpeg klipleriyle sunucu: giriş, aktarım, thumbnail, subclip, metadata, yeniden başlatma, ana depoya yazılmadığı |
+| Betikler | `shellcheck` | Linux kurulum betikleri |
+
+Arayüz değişikliklerinde ayrıca tarayıcıda giriş → Medya → detay → Ayarlar → Loglar akışı denenir.
+Ölçek: 20.000 dosyalık sentetik arşivle tarama süresi, bellek, mesaj boyutları.
