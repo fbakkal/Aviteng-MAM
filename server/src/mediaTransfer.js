@@ -37,12 +37,12 @@ function copyOne({ srcFull, destFull }) {
     }
     fs.copyFile(srcFull, part, (err) => {
       if (err) {
-        try { fs.unlinkSync(part); } catch (e) {}
+        try { fs.unlinkSync(part); } catch (e) { /* yarım dosya hiç oluşmadıysa silinecek bir şey yok */ }
         return resolve({ status: 'error', message: err.message });
       }
       fs.rename(part, destFull, (err2) => {
         if (err2) {
-          try { fs.unlinkSync(part); } catch (e) {}
+          try { fs.unlinkSync(part); } catch (e) { /* yarım dosya hiç oluşmadıysa silinecek bir şey yok */ }
           return resolve({ status: 'error', message: err2.message });
         }
         resolve({ status: 'done', message: 'Transfer tamamlandı' });

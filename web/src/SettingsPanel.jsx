@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Save, HardDrive, Wrench, Users, KeyRound, Settings2, CheckCircle2, XCircle,
-  Trash2, Plus, Copy, Image as ImageIcon
+  Trash2, Plus, Copy, Download, Image as ImageIcon
 } from 'lucide-react';
 
 const PERMS = [
@@ -34,7 +34,9 @@ export default function SettingsPanel({ state, send, newApiKey, clearNewApiKey }
       watchFolder: !!cfg.mam.watchFolder,
       rescanIntervalMin: cfg.mam.rescanIntervalMin || 0,
       thEnabled: !!cfg.mam.thumbnails.enabled, thAtSec: cfg.mam.thumbnails.atSec, thWidth: cfg.mam.thumbnails.width,
-      ffmpeg: cfg.paths.ffmpeg, ffprobe: cfg.paths.ffprobe
+      ffmpeg: cfg.paths.ffmpeg, ffprobe: cfg.paths.ffprobe,
+      logLevel: (cfg.logging && cfg.logging.level) || 'info',
+      logKeepDays: (cfg.logging && cfg.logging.keepDays) || 30
     });
     // yalnızca ilk açılışta; sonraki STATE'ler formu ezmesin
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -50,6 +52,7 @@ export default function SettingsPanel({ state, send, newApiKey, clearNewApiKey }
       patch: {
         server: { name: f.name },
         auth: { sessionHours: Number(f.sessionHours) },
+        logging: { level: f.logLevel, keepDays: Number(f.logKeepDays) },
         storage: {
           mainPath: f.mainPath, localPath: f.localPath, cachePath: f.cachePath, allowDelete: f.allowDelete,
           videoExtensions: list(f.videoExtensions), imageExtensions: list(f.imageExtensions)
@@ -181,6 +184,29 @@ export default function SettingsPanel({ state, send, newApiKey, clearNewApiKey }
               <label>Oturum süresi (saat)</label>
               <input type="number" min="1" max="720" value={f.sessionHours} onChange={(e) => set('sessionHours', e.target.value)} />
             </div>
+
+            <div className="section-title" style={{ marginTop: 18 }}>Loglama</div>
+            <div className="field">
+              <label>Log seviyesi</label>
+              <select value={f.logLevel} onChange={(e) => set('logLevel', e.target.value)}>
+                <option value="error">error — yalnız hatalar</option>
+                <option value="warn">warn — hatalar ve uyarılar</option>
+                <option value="info">info — normal (önerilen)</option>
+                <option value="debug">debug — ayrıntılı (sorun ararken, geçici)</option>
+              </select>
+              <span className="field-hint">Sorun ararken debug'a alın, bulunca info'ya geri dönün; debug günlük log boyutunu birkaç kat artırır.</span>
+            </div>
+            <div className="field">
+              <label>Log saklama süresi (gün)</label>
+              <input type="number" min="1" max="3650" value={f.logKeepDays} onChange={(e) => set('logKeepDays', e.target.value)} />
+              <span className="field-hint">Bu günden eski log dosyaları otomatik silinir. Log klasörü: <code>{cfg.logging && cfg.logging.dir}</code></span>
+            </div>
+            <div className="field">
+              <label>Tanı paketi</label>
+              <div><a className="btn" href="/api/diagnostics" download><Download size={12} /> Tanı paketi indir</a></div>
+              <span className="field-hint">Destek için tek dosya: sürüm, sistem bilgisi, son 3 günün logu ve parolaları/anahtarları gizlenmiş ayarlar.</span>
+            </div>
+
             <p className="note">Port ve dinlenen adres güvenlik nedeniyle yalnızca <code>config.json</code> dosyasından değişir (şu an: port <b>{cfg.server.port}</b>, adres <b>{cfg.server.host}</b>). Değiştirdikten sonra servisi yeniden başlatın.</p>
           </section>
         )}

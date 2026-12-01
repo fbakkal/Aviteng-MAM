@@ -76,6 +76,7 @@
     "toFile": true,
     "dir": "./logs",
     "level": "info",
-    "keepInMemory": 500
+    "keepInMemory": 500,
+    "keepDays": 30
   }
 }

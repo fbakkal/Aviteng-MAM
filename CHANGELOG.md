@@ -14,7 +14,28 @@ Sürümleme: [anlamsal sürümleme](https://semver.org/lang/tr/) — `ANA.ALT.YA
   (`hostssl` + scram-sha-256), belleğe göre ayar, ufw kuralı, gece yedeği (systemd timer,
   14 gün). Tekrar çalıştırılabilir.
 
+- **Yapısal loglama:** her kayıt tek satır JSON (zaman, seviye, kaynak, kullanıcı, işlem
+  kimliği, ek alanlar, hata ayrıntısı). Yeni bağımlılık yok (Node'un `AsyncLocalStorage`'ı).
+- **İşlem kimliği:** her HTTP isteği ve arayüz komutu 6 haneli bir kimlik alır; worker işleri
+  dahil o işin tüm logları bu kimliği ve kullanıcıyı taşır. Yanıtta `X-Request-Id` başlığı.
+  Hata mesajları kullanıcıya "hata kodu: 7f3a9c" olarak döner; REST'te `errorId` alanı.
+- **ffmpeg/ffprobe hata sebebi loglanır** (ör. "moov atom not found"). Toplu işlerde
+  başarısız dosyalar tek tek değil özetle (ilk 20 örnek) yazılır; tamamı debug seviyesinde.
+- **Log saklama süresi** (varsayılan 30 gün): eski log dosyaları otomatik silinir. Önceden
+  hiç silinmiyor, yıllar içinde diski doldurabiliyordu.
+- **Loglar ekranı:** geçmiş günleri okuma, işlem kimliğine tıklayıp süzme, satırda ek
+  alanları (dosya, ffmpeg çıktısı, hata yığını) açma, debug seviyesi.
+- **Ayarlar > Genel > Loglama:** log seviyesi ve saklama süresi, yeniden başlatmadan.
+- **Tanı paketi** (`/api/diagnostics`, Ayarlar'dan indirilir): sürüm, sistem bilgisi,
+  parolaları/anahtarları gizlenmiş ayarlar, çalışma durumu ve son 3 günün logu.
+- Merkezi HTTP hata yakalayıcı; bozuk JSON gövdesine 400.
+
 ### Değişenler
+- Sessizce yutulan 34 hata (`catch (e) {}`) kaldırıldı: her biri ya bağlamıyla loglanıyor ya
+  da neden yok sayıldığını açıklayan yorum taşıyor. Watch folder hataları artık loglanıyor.
+- Eşzamanlı komutlarda kullanıcı adının loglarda karışabildiği global `state._actor`
+  kaldırıldı; kullanıcı işlem bağlamından gelir.
+- Boş (0 bayt) dosyalar süre ölçümüne gönderilmez (her taramada uyarı üretiyordu).
 - `SISTEM-GEREKSINIMLERI-VM.md`: Ubuntu Server 26.04 LTS önerisi, test (tek VM) ve üretim
   (MAM VM + PostgreSQL 18 VM) boyutları, 5432 portu, sanallaştırma disk/denetleyici notları.
 - Yol haritası: PostgreSQL Faz 3'ten Faz 1'in başına (v1.1) alındı.

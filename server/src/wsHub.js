@@ -164,7 +164,7 @@ function attach(server) {
       for (const ws of clients) {
         if (ws.readyState !== ws.OPEN) continue;
         const s = auth.verify(ws._token);
-        if (!s) { try { ws.close(4401, 'Oturum süresi doldu'); } catch (e) {} continue; }
+        if (!s) { try { ws.close(4401, 'Oturum süresi doldu'); } catch (e) { /* bağlantı zaten kapalı */ } continue; }
         // Tamponu dolmuş (yavaş bağlantı) istemciye yığma; sürüm takibi sayesinde
         // bir sonraki yayında eksik katalogu alır.
         if (ws.bufferedAmount > 8 * 1024 * 1024) continue;
@@ -176,7 +176,7 @@ function attach(server) {
   }
 
   function notice(ws, level, message) {
-    try { ws.send(JSON.stringify({ type: 'NOTICE', level, message })); } catch (e) {}
+    try { ws.send(JSON.stringify({ type: 'NOTICE', level, message })); } catch (e) { /* istemci bağlantıyı kapatmış */ }
   }
 
   wss.on('connection', (ws) => {
@@ -190,10 +190,10 @@ function attach(server) {
 
     ws.on('message', async (raw) => {
       let msg;
-      try { msg = JSON.parse(raw); } catch (e) { return; }
+      try { msg = JSON.parse(raw); } catch (e) { logger.debug(`Geçersiz WebSocket mesajı yok sayıldı (${e.message})`, 'ws'); return; }
 
       const session = auth.verify(msg.token || ws._token);
-      if (!session) { try { ws.close(4401, 'Oturum süresi doldu'); } catch (e) {} return; }
+      if (!session) { try { ws.close(4401, 'Oturum süresi doldu'); } catch (e) { /* bağlantı zaten kapalı */ } return; }
 
       const need = REQUIRED[msg.type];
       if (!need) return; // bilinmeyen komut
@@ -203,17 +203,21 @@ function attach(server) {
         return;
       }
 
-      state._actor = session.username;
-      try {
-        const d = DESCRIBE[msg.type];
-        if (d) logger.info(d(msg), 'mam', session.username);
-        await handle(msg, ws, session);
-      } catch (e) {
-        pushLog('error', `İşlem hatası (${msg.type}): ${e.message}`, 'mam');
-        notice(ws, 'error', `İşlem başarısız: ${e.message}`);
-      } finally {
-        state._actor = null;
-      }
+      // Her komut kendi işlem kimliğiyle çalışır; içinden yazılan tüm loglar
+      // (worker işleri dahil) bu kimliği ve kullanıcıyı taşır.
+      const reqId = logger.newId();
+      await logger.runWith({ reqId, user: session.username }, async () => {
+        const t0 = Date.now();
+        try {
+          const d = DESCRIBE[msg.type];
+          if (d) logger.info(d(msg), 'mam', null, { cmd: msg.type });
+          else logger.debug(`Komut: ${msg.type}`, 'ws', null, { cmd: msg.type });
+          await handle(msg, ws, session);
+        } catch (e) {
+          logger.error(`İşlem hatası (${msg.type}): ${e.message}`, 'ws', null, { cmd: msg.type, err: e, durMs: Date.now() - t0 });
+          notice(ws, 'error', `İşlem başarısız: ${e.message} (hata kodu: ${reqId})`);
+        }
+      });
       broadcast();
     });
   });
@@ -290,6 +294,11 @@ function attach(server) {
         }
         if (p.server && typeof p.server.name === 'string') c.server.name = p.server.name.slice(0, 60);
         if (p.auth && Number.isFinite(Number(p.auth.sessionHours))) c.auth.sessionHours = Math.min(720, Math.max(1, Number(p.auth.sessionHours)));
+        if (p.logging) {
+          if (Object.prototype.hasOwnProperty.call(logger.LEVELS, p.logging.level)) c.logging.level = p.logging.level;
+          if (Number.isFinite(Number(p.logging.keepDays))) c.logging.keepDays = Math.min(3650, Math.max(1, Math.floor(Number(p.logging.keepDays))));
+          logger.configure(c.logging);   // yeniden başlatmadan geçerli
+        }
         configModule.save(c);
         if (module.exports._onSettingsSaved) module.exports._onSettingsSaved();
         mamService.restart(broadcast);   // yeni yollarla katalog yeniden kurulur
@@ -316,7 +325,9 @@ function attach(server) {
         const rec = { id: id(), name: String(msg.name || 'Entegrasyon').slice(0, 60), key, createdAt: new Date().toISOString() };
         state.config.api.keys.push(rec);
         configModule.save(state.config);
-        try { ws.send(JSON.stringify({ type: 'API_KEY_CREATED', name: rec.name, key })); } catch (e) {}
+        try { ws.send(JSON.stringify({ type: 'API_KEY_CREATED', name: rec.name, key })); } catch (e) {
+          logger.warn(`API anahtarı oluşturuldu ama istemciye gönderilemedi (bağlantı koptu): ${rec.name}`, 'auth');
+        }
         break;
       }
       case 'DELETE_API_KEY':
@@ -337,4 +348,4 @@ function attach(server) {
   return { broadcast, clientCount: () => clients.size };
 }
 
-module.exports = { attach, setRuntimeInfo, parseCookies, hasPerm, maskKey };
+module.exports = { attach, setRuntimeInfo, parseCookies, hasPerm, maskKey, sanitizedConfig };

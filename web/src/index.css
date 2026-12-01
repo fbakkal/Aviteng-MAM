@@ -431,10 +431,17 @@ button, input, select, textarea { font-family: inherit; }
 .log-toolbar select, .log-toolbar input { background: #171C22; border: 1px solid #2A313C; border-radius: 4px; color: #C7CDD6; padding: 6px 8px; font-size: 11px; }
 .log-toolbar input { min-width: 220px; }
 .log-table { flex: 1; overflow-y: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
-.log-row { display: grid; grid-template-columns: 150px 52px 64px 110px 1fr; gap: 10px; padding: 4px 12px; border-bottom: 1px solid #12161C; color: #A6AEBA; }
+.log-row { display: grid; grid-template-columns: 150px 52px 64px 110px 64px 1fr; gap: 10px; padding: 4px 12px; border-bottom: 1px solid #12161C; color: #A6AEBA; }
+.log-row.has-extra { cursor: pointer; }
+.lg-id button { background: none; border: none; padding: 0; color: #7FB4EE; font: inherit; cursor: pointer; text-decoration: underline dotted; }
+.lg-more { color: #5A6472; }
+.lg-filter { display: inline-flex; align-items: center; gap: 6px; background: #13263D; color: #7FB4EE; border: 1px solid #1F3A5C; border-radius: 4px; padding: 4px 8px; font-size: 11px; }
+.lg-filter button { background: none; border: none; color: inherit; cursor: pointer; padding: 0; display: inline-flex; }
+.log-extra { margin: 0; padding: 8px 12px 10px 24px; background: #0F1318; border-bottom: 1px solid #12161C; color: #C7CDD6; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
 .log-row:hover { background: #0F1318; }
 .lg-ts { color: #5A6472; }
 .lg-lv { font-weight: 700; }
+.lv-debug .lg-lv { color: #5A6472; }
 .lv-info .lg-lv { color: #2C7FE2; }
 .lv-warn .lg-lv { color: #E2A82B; }
 .lv-error .lg-lv { color: #E2372B; }

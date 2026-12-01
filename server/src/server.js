@@ -8,6 +8,8 @@
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
 const express = require('express');
 
@@ -43,6 +45,34 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
 app.use(express.json({ limit: '1mb' }));
+
+// İşlem kimliği + erişim logu. express.json'dan SONRA: gövde okunurken bağlam
+// kaybolmasın diye kimlik, gövde ayrıştırıldıktan sonra açılır.
+const REQ_ID_RE = /^[A-Za-z0-9_-]{4,32}$/;
+const httpLog = logger.child('http');
+app.use((req, res, next) => {
+  const incoming = String(req.headers['x-request-id'] || '');
+  const reqId = REQ_ID_RE.test(incoming) ? incoming : logger.newId();
+  res.setHeader('X-Request-Id', reqId);
+  const t0 = process.hrtime.bigint();
+  res.on('finish', () => {
+    const durMs = Number((process.hrtime.bigint() - t0) / 1000000n);
+    const fields = { method: req.method, path: req.path, status: res.statusCode, durMs, ip: req.ip };
+    logger.runWith({ reqId }, () => {
+      if (res.statusCode >= 500) httpLog.error(`${req.method} ${req.path} -> ${res.statusCode}`, fields);
+      else httpLog.debug(`${req.method} ${req.path} -> ${res.statusCode}`, fields);
+    });
+  });
+  logger.runWith({ reqId, user: null }, () => next());
+});
+
+// Sunucu hatası yanıtı: kullanıcı/entegratör hata kodunu görür, logda aranır.
+function serverError(res, err, what) {
+  const reqId = logger.context().reqId || logger.newId();
+  logger.error(`${what}: ${err && err.message ? err.message : err}`, 'http', null, { err });
+  if (res.headersSent) { res.destroy(); return; }
+  res.status(500).json({ ok: false, message: `${what} (hata kodu: ${reqId})`, errorId: reqId });
+}
 
 const WEB_DIST = path.resolve(__dirname, '../../web/dist');
 if (fs.existsSync(WEB_DIST)) app.use(express.static(WEB_DIST, { index: 'index.html' }));
@@ -91,9 +121,15 @@ function requirePerm(perm) {
     if (!who) return res.status(401).json({ ok: false, message: 'Giriş gerekli.' });
     if (who.kind === 'api') {
       if (perm !== 'mam') return res.status(403).json({ ok: false, message: 'API anahtarı bu işlem için yetkili değil.' });
-      req.who = who; req.actor = `api:${who.name}`; return next();
+      req.who = who; req.actor = `api:${who.name}`;
+      logger.context().user = req.actor;
+      return next();
     }
-    if (!wsHub.hasPerm(who.session, perm)) return res.status(403).json({ ok: false, message: 'Yetki yok.' });
+    logger.context().user = who.session.username;
+    if (!wsHub.hasPerm(who.session, perm)) {
+      logger.warn(`Yetkisiz istek: ${req.method} ${req.path}`, 'auth', who.session.username);
+      return res.status(403).json({ ok: false, message: 'Yetki yok.' });
+    }
     req.who = who; req.actor = who.session.username; next();
   };
 }
@@ -140,8 +176,48 @@ app.get('/api/health', (req, res) => {
 });
 
 // ------------------------------------------------------------------ loglar
-app.get('/api/logs', requirePerm('mam'), (req, res) => {
-  res.json({ ok: true, logs: logger.tail({ level: req.query.level, source: req.query.source, limit: Math.min(1000, Number(req.query.limit) || 300) }) });
+// ?day=YYYY-MM-DD verilirse o günün dosyası okunur; yoksa bellekteki son kayıtlar.
+// Süzgeçler: level (en az), source, reqId, q (mesaj/kullanıcı/kimlik/hata).
+app.get('/api/logs', requirePerm('mam'), async (req, res) => {
+  const opts = {
+    level: str(req.query.level), source: str(req.query.source), reqId: str(req.query.reqId), q: str(req.query.q),
+    limit: Math.min(5000, Number(req.query.limit) || 300)
+  };
+  try {
+    const day = str(req.query.day);
+    const logs = day ? await logger.readDay(day, opts) : logger.tail(opts);
+    res.json({ ok: true, logs, days: logger.listDays(), level: logger.getConfig().level });
+  } catch (e) { serverError(res, e, 'Loglar okunamadı'); }
+});
+
+function str(v) { return typeof v === 'string' ? v : ''; }
+
+// Tanı paketi: destek için tek dosya (gzip JSON). Sürüm, işletim sistemi,
+// parolaları/anahtarları maskelenmiş ayarlar, çalışma durumu ve son 3 günün logu.
+app.get('/api/diagnostics', requirePerm('settings'), async (req, res) => {
+  try {
+    const days = logger.listDays().slice(0, 3);
+    const logs = {};
+    for (const d of days) logs[d] = await logger.readDay(d, { limit: 5000 });
+    const bundle = {
+      generatedAt: new Date().toISOString(), generatedBy: req.actor,
+      version: VERSION, node: process.version, pid: process.pid, uptimeSec: Math.round(process.uptime()),
+      os: { platform: process.platform, release: os.release(), hostname: os.hostname(), cpus: os.cpus().length,
+        totalMemMB: Math.round(os.totalmem() / 1048576), freeMemMB: Math.round(os.freemem() / 1048576), loadavg: os.loadavg() },
+      memoryMB: Math.round(process.memoryUsage().rss / 1048576),
+      config: wsHub.sanitizedConfig(true),
+      runtime, worker: mamService.status(),
+      counts: { main: state.mainAssets.length, local: state.localAssets.filter((a) => !a.isSubclip).length,
+        subclips: state.localAssets.filter((a) => a.isSubclip).length },
+      logs
+    };
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify(bundle, null, 1)));
+    const name = `tani-${os.hostname()}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json.gz`;
+    logger.info(`Tanı paketi indirildi (${Math.round(gz.length / 1024)} KB)`, 'system', req.actor);
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    res.end(gz);
+  } catch (e) { serverError(res, e, 'Tanı paketi oluşturulamadı'); }
 });
 
 // ------------------------------------------------------------------ medya
@@ -162,7 +238,7 @@ async function sendThumb(req, res) {
     if (!file) return res.status(404).json({ ok: false, message: 'Thumbnail üretilemedi.' });
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.sendFile(file);
-  } catch (e) { res.status(500).json({ ok: false, message: e.message }); }
+  } catch (e) { serverError(res, e, 'Thumbnail hatası'); }
 }
 
 async function sendProbe(req, res) {
@@ -170,7 +246,8 @@ async function sendProbe(req, res) {
   if (!f) return res.status(404).json({ ok: false, message: 'Asset bulunamadı.' });
   const full = f.source === 'main' ? mam.mainFullPath(f.asset) : mam.localFullPath(f.asset);
   if (!full) return res.status(404).json({ ok: false, message: 'Dosya yolu çözümlenemedi.' });
-  const info = await mamService.probeFile(full);
+  let info;
+  try { info = await mamService.probeFile(full); } catch (e) { return serverError(res, e, 'Analiz hatası'); }
   if (!info) return res.json({ ok: false, message: 'Analiz edilemedi (dosya boş olabilir, ffprobe kurulu değil ya da MAM worker çalışmıyor).' });
   res.json({ ok: true, info });
 }
@@ -306,6 +383,13 @@ app.put('/api/v1/assets/:id/meta', requirePerm('mam'), (req, res) => {
 
 app.use('/api', (req, res) => res.status(404).json({ ok: false, message: 'Bilinmeyen API ucu.' }));
 
+// Yakalanmamış rota hataları (Express 4: senkron throw ve next(err)).
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, message: 'Geçersiz JSON gövdesi.' });
+  serverError(res, err, 'Sunucu hatası');
+});
+
 // ------------------------------------------------------------------ SPA
 if (fs.existsSync(WEB_DIST)) {
   app.get(/^(?!\/api|\/ws).*/, (req, res) => res.sendFile(path.join(WEB_DIST, 'index.html')));
@@ -332,7 +416,7 @@ function checkTool(bin) {
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     try {
       const p = spawn(bin, ['-version'], { windowsHide: true });
-      const t = setTimeout(() => { try { p.kill(); } catch (e) {} finish({ ok: false, error: 'zaman aşımı' }); }, 8000);
+      const t = setTimeout(() => { try { p.kill(); } catch (e) { /* süreç zaten bitmiş */ } finish({ ok: false, error: 'zaman aşımı' }); }, 8000);
       p.stdout.on('data', (d) => { out += d.toString(); });
       p.on('error', (e) => { clearTimeout(t); finish({ ok: false, error: e.code === 'ENOENT' ? 'bulunamadı' : e.message }); });
       p.on('close', (code) => {
@@ -355,8 +439,9 @@ async function checkTools() {
 function dirStatus(dir, needWrite) {
   const st = { path: dir, exists: false, readable: false, writable: false };
   try { st.exists = fs.statSync(dir).isDirectory(); } catch (e) { return st; }
-  try { fs.accessSync(dir, fs.constants.R_OK); st.readable = true; } catch (e) {}
-  if (needWrite) { try { fs.accessSync(dir, fs.constants.W_OK); st.writable = true; } catch (e) {} }
+  // accessSync hata atarsa izin yok demektir; alan false kalır ve uyarı olarak raporlanır.
+  try { fs.accessSync(dir, fs.constants.R_OK); st.readable = true; } catch (e) { /* okunamaz */ }
+  if (needWrite) { try { fs.accessSync(dir, fs.constants.W_OK); st.writable = true; } catch (e) { /* yazılamaz */ } }
   return st;
 }
 
@@ -393,7 +478,7 @@ function scheduleRescan() {
 // Ayarlar kaydedilince: klasörleri oluştur, kontrolleri yenile, zamanlayıcıyı kur.
 wsHub._onSettingsSaved = () => {
   for (const d of [state.config.storage.cachePath, state.config.storage.localPath]) {
-    try { fs.mkdirSync(d, { recursive: true }); } catch (e) {}
+    try { fs.mkdirSync(d, { recursive: true }); } catch (e) { logger.error(`Klasör oluşturulamadı: ${d} (${e.message})`, 'system', null, { err: e }); }
   }
   checkStorage();
   checkTools().then(() => hub.broadcast());
@@ -433,10 +518,10 @@ server.listen(PORT, HOST, async () => {
 
 function shutdown() {
   console.log('\nMAM kapatılıyor...');
-  try { mamService.stopWorker(); } catch (e) {}
+  try { mamService.stopWorker(); } catch (e) { logger.warn(`Worker kapatılırken hata: ${e.message}`, 'system', null, { err: e }); }
   setTimeout(() => process.exit(0), 500);
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-process.on('uncaughtException', (e) => { logger.error(`Beklenmeyen hata: ${e.stack || e.message}`, 'system'); });
-process.on('unhandledRejection', (e) => { logger.error(`Yakalanmamış söz: ${e && (e.stack || e.message || e)}`, 'system'); });
+process.on('uncaughtException', (e) => { logger.error(`Beklenmeyen hata: ${e.message}`, 'system', null, { err: e }); });
+process.on('unhandledRejection', (e) => { logger.error(`Yakalanmamış promise hatası: ${e && e.message ? e.message : e}`, 'system', null, { err: e }); });

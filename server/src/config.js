@@ -59,7 +59,9 @@ const DEFAULT_CONFIG = {
     ]
   },
 
-  logging: { toFile: true, dir: './logs', level: 'info', keepInMemory: 500 }
+  // level: debug | info | warn | error — Ayarlar > Genel'den yeniden başlatmadan değişir.
+  // keepDays: bu günden eski log dosyaları silinir.
+  logging: { toFile: true, dir: './logs', level: 'info', keepInMemory: 500, keepDays: 30 }
 };
 
 function deepMerge(base, override) {
@@ -96,7 +98,7 @@ function save(cfg) {
   try { fs.unlinkSync(tmp); } catch (e) { /* yoksa sorun değil */ }
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, CONFIG_PATH);
-  try { fs.chmodSync(CONFIG_PATH, 0o600); } catch (e) {}
+  try { fs.chmodSync(CONFIG_PATH, 0o600); } catch (e) { /* Windows'ta izin bitleri yok; klasör ACL'i geçerli */ }
 }
 
 module.exports = { load, save, DEFAULT_CONFIG, CONFIG_PATH, deepMerge };

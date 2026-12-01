@@ -64,7 +64,7 @@ function readJsonSafe(file, fallback, label) {
       log('warn', hadFile
         ? `${name} yedekten (.bak) kurtarıldı — son kayıttaki değişiklik kaybolmuş olabilir.`
         : `${name} eksikti (yazım sırasında kesinti), yedekten (.bak) geri yüklendi.`);
-      try { writeJsonAtomic(file, data); } catch (e) {}
+      try { writeJsonAtomic(file, data); } catch (e) { log('warn', `${name} yedekten okundu ama yeniden yazılamadı: ${e.message}`); }
       return data;
     } catch (e) {
       log('error', `${name} yedeği de okunamadı (${e.message}).`);

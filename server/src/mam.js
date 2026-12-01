@@ -78,7 +78,7 @@ function isImageName(name) {
 
 function thumbKey(asset, fullPath) {
   let mtime = 0;
-  try { mtime = fs.statSync(fullPath).mtimeMs; } catch (e) {}
+  try { mtime = fs.statSync(fullPath).mtimeMs; } catch (e) { /* dosya yoksa mtime 0: anahtar yine yola göre benzersiz */ }
   // Subclip'ler aynı parent dosyasından üretilir; inSec ile ayrıştır ki
   // her subclip kendi karesini alsın ve cache çakışmasın.
   const disc = asset.isSubclip ? `sub|${asset.id}|${asset.inSec || 0}` : (asset.relPath || asset.name || asset.id);
@@ -107,7 +107,9 @@ function metaFile() {
 }
 
 function loadMeta() {
-  try { fs.mkdirSync(state.config.storage.cachePath, { recursive: true }); } catch (e) {}
+  try { fs.mkdirSync(state.config.storage.cachePath, { recursive: true }); } catch (e) {
+    pushLog('error', `Cache klasörü oluşturulamadı: ${state.config.storage.cachePath} (${e.message})`, 'mam', null, { err: e });
+  }
   // Bozuksa sessizce boş DÖNMEZ: bozuk dosyayı saklar, .bak'tan kurtarır (safeJson).
   const raw = require('./safeJson').readJsonSafe(metaFile(), {}, 'Metadata (mam-metadata.json)');
   // Eski Windows kayıtları: 'KAT\\dosya' anahtarlarını 'KAT/dosya' biçimine taşı.

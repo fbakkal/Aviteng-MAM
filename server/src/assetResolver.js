@@ -36,8 +36,12 @@ function ensureLocalAsset(mainAsset, onProgress) {
       local.transferStatus = res.status;
       pushLog(res.status === 'done' ? 'ok' : 'error', `${mainAsset.name}: ${res.message}`, 'content');
       if (res.status === 'done') {
-        try { require('./persistence').saveLocalIndex(); } catch (e) {}
-        try { require('./mam').restoreSubclips(); } catch (e) {}
+        try { require('./persistence').saveLocalIndex(); } catch (e) {
+          pushLog('error', `Local indeks kaydedilemedi: ${e.message}`, 'content', null, { err: e });
+        }
+        try { require('./mam').restoreSubclips(); } catch (e) {
+          pushLog('error', `Subclip'ler geri yüklenemedi: ${e.message}`, 'content', null, { err: e });
+        }
       }
       if (onProgress) onProgress();
     });

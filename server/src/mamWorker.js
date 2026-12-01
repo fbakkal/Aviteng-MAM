@@ -17,11 +17,21 @@ const watchers = new Map();
 let watchDebounce = null;
 
 function send(msg) {
-  try { if (process.send) process.send(msg); } catch (e) {}
+  try { if (process.send) process.send(msg); } catch (e) {
+    // IPC kanalı kapandıysa ana süreç yok demektir; 'disconnect' bu süreci kapatır.
+  }
 }
 
-function log(level, message) {
-  send({ type: 'log', level, message });
+// Ana sürece log gönderir. ctx: işi başlatan işlemin bağlamı { reqId, user }
+// (ana süreç logu bu kimlik ve kullanıcıyla yazar).
+function log(level, message, fields, ctx) {
+  send({ type: 'log', level, message, fields: fields || undefined, ctx: ctx || undefined });
+}
+
+// ffmpeg/ffprobe stderr'inin son kısmı (hata sebebini loga yazmak için).
+function stderrTail(buf) {
+  const t = String(buf || '').trim();
+  return t.length > 1500 ? '…' + t.slice(-1500) : t;
 }
 
 // ---------- süre çözümleme (ffprobe, ASENKRON) ----------
@@ -33,34 +43,47 @@ function probeDuration(filePath) {
       '-of', 'default=noprint_wrappers=1:nokey=1', filePath
     ]);
     let out = '';
+    let errOut = '';
     let done = false;
-    const finish = (v) => { if (!done) { done = true; resolve(v); } };
-    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) {} finish(0); }, 8000);
+    const finish = (duration, error) => { if (!done) { done = true; resolve({ duration, error }); } };
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) { /* süreç zaten bitmiş */ } finish(0, 'zaman aşımı (8 sn)'); }, 8000);
     p.stdout.on('data', (d) => { out += d.toString(); });
-    p.on('error', () => { clearTimeout(timer); finish(0); });
-    p.on('close', () => {
+    p.stderr.on('data', (d) => { if (errOut.length < 8192) errOut += d.toString(); });
+    p.on('error', (e) => { clearTimeout(timer); finish(0, `ffprobe çalıştırılamadı: ${e.message}`); });
+    p.on('close', (code) => {
       clearTimeout(timer);
       const v = parseFloat(out.trim());
-      finish(Number.isFinite(v) ? Math.round(v) : 0);
+      if (Number.isFinite(v)) finish(Math.round(v), null);
+      else finish(0, stderrTail(errOut) || `ffprobe çıkış kodu ${code}, süre bilgisi yok`);
     });
   });
 }
 
 // ---------- teknik analiz (ffprobe JSON) ----------
-function probeInfo(filePath) {
+function probeInfo(filePath, ctx) {
   return new Promise((resolve) => {
     if (!fs.existsSync(filePath)) return resolve(null);
     const bin = (cfg && cfg.ffprobe) || 'ffprobe';
     const p = spawn(bin, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath]);
     let out = '';
+    let errOut = '';
     let done = false;
-    const finish = (v) => { if (!done) { done = true; resolve(v); } };
-    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) {} finish(null); }, 8000);
-    p.stdout.on('data', (d) => { out += d.toString(); if (out.length > 4 * 1024 * 1024) { try { p.kill('SIGKILL'); } catch (e) {} } });
-    p.on('error', () => { clearTimeout(timer); finish(null); });
+    const finish = (v, why) => {
+      if (done) return;
+      done = true;
+      if (!v) log('warn', `Teknik analiz başarısız: ${filePath}`, { file: filePath, ffprobe: why }, ctx);
+      resolve(v);
+    };
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) { /* süreç zaten bitmiş */ } finish(null, 'zaman aşımı (8 sn)'); }, 8000);
+    p.stdout.on('data', (d) => {
+      out += d.toString();
+      if (out.length > 4 * 1024 * 1024) { try { p.kill('SIGKILL'); } catch (e) { /* süreç zaten bitmiş */ } }
+    });
+    p.stderr.on('data', (d) => { if (errOut.length < 8192) errOut += d.toString(); });
+    p.on('error', (e) => { clearTimeout(timer); finish(null, `ffprobe çalıştırılamadı: ${e.message}`); });
     p.on('close', (code) => {
       clearTimeout(timer);
-      if (code !== 0) return finish(null);
+      if (code !== 0) return finish(null, stderrTail(errOut) || `çıkış kodu ${code}`);
       try {
         const data = JSON.parse(out);
         const v = (data.streams || []).find((st) => st.codec_type === 'video');
@@ -83,7 +106,7 @@ function probeInfo(filePath) {
             sampleRate: a.sample_rate ? Number(a.sample_rate) : null
           } : null
         });
-      } catch (e) { finish(null); }
+      } catch (e) { finish(null, `ffprobe çıktısı okunamadı: ${e.message}`); }
     });
   });
 }
@@ -92,6 +115,7 @@ function probeInfo(filePath) {
 // Önce geçici dosyaya yazılır, başarılıysa gerçek ada taşınır: aynı thumbnail'i
 // iki iş aynı anda üretse bile yarım/bozuk JPEG hiçbir zaman sunulmaz.
 let tmpSeq = 0;
+/** @returns {Promise<{ok: boolean, error: string|null}>} */
 function runThumbFfmpeg(srcPath, outPath, seekSec, isImage) {
   return new Promise((resolve) => {
     const bin = (cfg && cfg.ffmpeg) || 'ffmpeg';
@@ -102,23 +126,31 @@ function runThumbFfmpeg(srcPath, outPath, seekSec, isImage) {
       '-vf', `scale=${(cfg.thumb && cfg.thumb.width) || 320}:-2`,
       '-q:v', String((cfg.thumb && cfg.thumb.quality) || 4), tmp);
     const p = spawn(bin, args);
+    let errOut = '';
     let done = false;
-    const finish = (ok) => {
+    const finish = (ok, error) => {
       if (done) return;
       done = true;
-      try {
-        if (ok) fs.renameSync(tmp, outPath);
-        else fs.unlinkSync(tmp);
-      } catch (e) { if (ok) ok = fs.existsSync(outPath); }
-      resolve(ok);
+      if (ok) {
+        try { fs.renameSync(tmp, outPath); } catch (e) {
+          // Aynı thumbnail'i başka bir iş az önce yerleştirdiyse sorun yok.
+          ok = fs.existsSync(outPath);
+          if (!ok) error = `geçici dosya taşınamadı: ${e.message}`;
+        }
+      } else {
+        try { fs.unlinkSync(tmp); } catch (e) { /* ffmpeg dosya oluşturmadıysa silinecek bir şey yok */ }
+      }
+      resolve({ ok, error: ok ? null : error });
     };
-    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) {} finish(false); }, 20000);
-    p.on('error', () => { clearTimeout(timer); finish(false); });
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) { /* süreç zaten bitmiş */ } finish(false, 'zaman aşımı (20 sn)'); }, 20000);
+    p.stderr.on('data', (d) => { if (errOut.length < 8192) errOut += d.toString(); });
+    p.on('error', (e) => { clearTimeout(timer); finish(false, `ffmpeg çalıştırılamadı: ${e.message}`); });
     p.on('close', (code) => {
       clearTimeout(timer);
-      let ok = false;
-      try { ok = code === 0 && fs.statSync(tmp).size > 0; } catch (e) {}
-      finish(ok);
+      let size = 0;
+      try { size = fs.statSync(tmp).size; } catch (e) { /* çıktı yok: aşağıda hata olarak raporlanır */ }
+      if (code === 0 && size > 0) finish(true, null);
+      else finish(false, stderrTail(errOut) || `ffmpeg çıkış kodu ${code}, kare üretilemedi`);
     });
   });
 }
@@ -126,35 +158,48 @@ function runThumbFfmpeg(srcPath, outPath, seekSec, isImage) {
 // Thumbnail üretimi — YEDEKLİ.
 // Önemli: yapılandırılan kare saniyesi (atSec) klip süresinden büyükse ffmpeg
 // hiç kare üretemez. Jenerik/bumper gibi kısa klipler (2-3 sn) bu yüzden
-// thumbnail'siz kalıyordu. Başarısız olursa baştan (0. saniye) yeniden denenir.
+// thumbnail'siz kalıyordu. Başarısız olursa ortadan, sonra baştan yeniden denenir.
+/** @returns {Promise<{ok: boolean, error: string|null}>} */
 async function makeThumb({ srcPath, outPath, seekSec, isImage }) {
-  if (fs.existsSync(outPath)) return true;
-  try { fs.mkdirSync(path.dirname(outPath), { recursive: true }); } catch (e) {}
-
-  if (await runThumbFfmpeg(srcPath, outPath, seekSec, isImage)) return true;
-  if (seekSec > 0) {
-    // Kısa klip: ortasını dene, o da olmazsa ilk kare.
-    if (await runThumbFfmpeg(srcPath, outPath, seekSec / 2, isImage)) return true;
-    if (await runThumbFfmpeg(srcPath, outPath, 0, isImage)) return true;
+  if (fs.existsSync(outPath)) return { ok: true, error: null };
+  try { fs.mkdirSync(path.dirname(outPath), { recursive: true }); } catch (e) {
+    return { ok: false, error: `thumbnail klasörü oluşturulamadı: ${e.message}` };
   }
-  return false;
+  let r = await runThumbFfmpeg(srcPath, outPath, seekSec, isImage);
+  if (r.ok || seekSec <= 0) return r;
+  // Kısa klip: ortasını dene, o da olmazsa ilk kare.
+  r = await runThumbFfmpeg(srcPath, outPath, seekSec / 2, isImage);
+  if (r.ok) return r;
+  return runThumbFfmpeg(srcPath, outPath, 0, isImage);
 }
 
 // Sınırlı eşzamanlılıkla iş kuyruğu (diski ve CPU'yu boğmamak için).
-async function runQueue(items, worker, concurrency, onProgress) {
+async function runQueue(items, worker, concurrency, onProgress, ctx) {
   const queue = items.slice();
   let done = 0;
   const total = items.length;
   async function runner() {
     while (queue.length) {
       const item = queue.shift();
-      try { await worker(item); } catch (e) {}
+      try { await worker(item); } catch (e) {
+        log('error', `Worker iş hatası: ${e.message}`, { item: item && (item.srcPath || item.filePath), stack: e.stack }, ctx);
+      }
       done++;
       if (onProgress && (done === total || done % 5 === 0)) onProgress(done, total);
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, total)) }, runner));
   return done;
+}
+
+// Toplu işte başarısız olan dosyaları tek tek uyarı olarak değil, özetle loglar
+// (20.000 klipte yüzlerce bozuk dosya logu boğmasın). İlk 20 örnek sebebiyle yazılır;
+// tamamı debug seviyesinde.
+function reportFailures(what, failures, ctx) {
+  if (!failures.length) return;
+  for (const f of failures) log('debug', `${what} başarısız: ${f.file}`, { file: f.file, ffmpeg: f.error }, ctx);
+  log('warn', `${what}: ${failures.length} dosya başarısız (ilk örnekler alanda; tamamı debug seviyesinde).`,
+    { failed: failures.length, examples: failures.slice(0, 20) }, ctx);
 }
 
 // Talep üzerine (arayüzden tek tek gelen) işler için eşzamanlılık sınırı.
@@ -185,7 +230,7 @@ function startWatch(label, dir) {
       clearTimeout(watchDebounce);
       watchDebounce = setTimeout(() => send({ type: 'fsChange', label }), 2000);
     });
-    w.on('error', () => {});
+    w.on('error', (e) => log('warn', `Watch folder hatası (${label}): ${e.message}`, { dir }));
     watchers.set(label, w);
     log('info', `Watch folder izleniyor: ${label} (${dir})`);
   } catch (e) {
@@ -195,7 +240,10 @@ function startWatch(label, dir) {
 
 function stopWatch(label) {
   const w = watchers.get(label);
-  if (w) { try { w.close(); } catch (e) {} watchers.delete(label); }
+  if (w) {
+    try { w.close(); } catch (e) { /* zaten kapanmış izleyici */ }
+    watchers.delete(label);
+  }
 }
 
 // ---------- IPC ----------
@@ -214,40 +262,51 @@ process.on('message', async (msg) => {
 
   // Tek klip, talep üzerine (arayüz/API thumbnail isteği). İlerleme yayınlamaz.
   if (msg.type === 'thumb') {
-    const ok = await onDemand(() => makeThumb(msg.item));
-    send({ type: 'thumbResult', jobId: msg.jobId, ok: !!ok });
+    const r = await onDemand(() => makeThumb(msg.item));
+    if (r && !r.ok) log('warn', `Thumbnail üretilemedi: ${msg.item.srcPath}`, { file: msg.item.srcPath, ffmpeg: r.error }, msg.ctx);
+    send({ type: 'thumbResult', jobId: msg.jobId, ok: !!(r && r.ok) });
     return;
   }
 
-  // Tek dosya teknik analizi (ffprobe JSON).
+  // Tek dosya teknik analizi (ffprobe JSON). Başarısızlığı probeInfo loglar.
   if (msg.type === 'probeInfo') {
-    const info = await onDemand(() => probeInfo(msg.filePath));
+    const info = await onDemand(() => probeInfo(msg.filePath, msg.ctx));
     send({ type: 'probeInfoResult', jobId: msg.jobId, info });
     return;
   }
 
   if (msg.type === 'probeDurations') {
     // [{ key, filePath }]
+    const t0 = Date.now();
     const results = [];
+    const failures = [];
     await runQueue(msg.items, async (it) => {
-      const d = await probeDuration(it.filePath);
-      results.push({ key: it.key, duration: d });
+      const r = await probeDuration(it.filePath);
+      if (!r.duration) failures.push({ file: it.filePath, error: r.error });
+      results.push({ key: it.key, duration: r.duration });
     }, msg.concurrency || 2, (done, total) => {
       send({ type: 'progress', job: 'probe', done, total });
-    });
+    }, msg.ctx);
+    reportFailures('Süre ölçümü', failures, msg.ctx);
+    log('debug', `Süre ölçümü bitti: ${results.length} dosya`, { durMs: Date.now() - t0 }, msg.ctx);
     send({ type: 'probeResult', jobId: msg.jobId, results });
     return;
   }
 
   if (msg.type === 'thumbs') {
     // [{ key, srcPath, outPath, seekSec, isImage }]
+    const t0 = Date.now();
     const okKeys = [];
+    const failures = [];
     await runQueue(msg.items, async (it) => {
-      const ok = await makeThumb(it);
-      if (ok) okKeys.push(it.key);
+      const r = await makeThumb(it);
+      if (r.ok) okKeys.push(it.key);
+      else failures.push({ file: it.srcPath, error: r.error });
     }, msg.concurrency || 2, (done, total) => {
       send({ type: 'progress', job: 'thumbs', done, total });
-    });
+    }, msg.ctx);
+    reportFailures('Thumbnail', failures, msg.ctx);
+    log('debug', `Thumbnail işi bitti: ${okKeys.length}/${msg.items.length}`, { durMs: Date.now() - t0 }, msg.ctx);
     send({ type: 'thumbsResult', jobId: msg.jobId, okKeys });
     return;
   }
@@ -267,7 +326,10 @@ process.on('disconnect', () => {
 });
 
 process.on('uncaughtException', (e) => {
-  log('error', `MAM worker hatası: ${e.message}`);
+  log('error', `MAM worker hatası: ${e.message}`, { stack: e.stack });
+});
+process.on('unhandledRejection', (e) => {
+  log('error', `MAM worker promise hatası: ${e && e.message ? e.message : e}`, { stack: e && e.stack });
 });
 
 send({ type: 'boot' });

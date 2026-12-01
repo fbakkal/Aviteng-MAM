@@ -12,6 +12,8 @@ const { state, pushLog } = require('./state');
 const { scanMain, setCachedDuration, saveDurationCache } = require('./mediaScanner');
 const mam = require('./mam');
 const persistence = require('./persistence');
+const logger = require('./logger');
+const log = logger.child('mam');
 
 let worker = null;
 let jobSeq = 0;
@@ -67,7 +69,9 @@ function startWorker() {
       return;
     }
     if (msg.type === 'log') {
-      pushLog(msg.level === 'error' ? 'error' : msg.level === 'warn' ? 'warn' : 'info', msg.message, 'mam');
+      // Worker logları, işi başlatan işlemin kimliğiyle yazılır.
+      const lv = ['debug', 'info', 'warn', 'error'].includes(msg.level) ? msg.level : 'info';
+      logger.runWith(msg.ctx || {}, () => logger.write(lv, msg.message, 'worker', null, msg.fields));
       return;
     }
     if (msg.type === 'progress') {
@@ -125,8 +129,8 @@ function stopWorker() {
   _status.workerPid = null;
   for (const [, r] of pending) r({ aborted: true });
   pending.clear();
-  try { w.send({ type: 'shutdown' }); } catch (e) {}
-  setTimeout(() => { try { w.kill(); } catch (e) {} }, 300);
+  try { w.send({ type: 'shutdown' }); } catch (e) { /* IPC kapalıysa worker zaten kapanıyor */ }
+  setTimeout(() => { try { w.kill(); } catch (e) { /* süreç zaten bitmiş */ } }, 300);
 }
 
 // Worker yeniden başlatılıyorsa (ör. "MAM Yeniden Başlat", çökme sonrası) kısa
@@ -144,13 +148,24 @@ function waitWorker(ms) {
 }
 
 async function job(type, payload) {
+  // İşlem bağlamı (kimlik + kullanıcı), beklemeden ÖNCE alınır ve işle birlikte worker'a gider.
+  const { reqId, user } = logger.context();
+  const ctx = { reqId, user };
   if (!worker || !workerReady || shuttingDown) await waitWorker(3000);
   return new Promise((resolve) => {
-    if (!worker) { resolve({ aborted: true }); return; }
+    if (!worker) {
+      log.warn(`Worker hazır değil, iş yapılamadı: ${type}`, { job: type });
+      resolve({ aborted: true });
+      return;
+    }
     const jobId = ++jobSeq;
     pending.set(jobId, resolve);
-    try { worker.send(Object.assign({ type: type, jobId: jobId }, payload)); }
-    catch (e) { pending.delete(jobId); resolve({ aborted: true }); }
+    try { worker.send(Object.assign({ type: type, jobId: jobId, ctx: ctx }, payload)); }
+    catch (e) {
+      pending.delete(jobId);
+      log.warn(`Worker'a iş gönderilemedi: ${type} (${e.message})`, { job: type, err: e });
+      resolve({ aborted: true });
+    }
   });
 }
 
@@ -162,6 +177,11 @@ function loadCatalog() {
   mam.restoreSubclips();
 }
 
+// Boş (0 bayt) dosyalar ölçülmez: süreleri yoktur ve her taramada uyarı üretirdi.
+function nonEmpty(f) {
+  try { return fs.statSync(f).size > 0; } catch (e) { return false; /* dosya yok */ }
+}
+
 async function enrichDurations(broadcast) {
   const localBase = state.config.storage.localPath;
   const mainBase = state.config.storage.mainPath;
@@ -170,12 +190,12 @@ async function enrichDurations(broadcast) {
   for (const a of state.localAssets) {
     if (a.isSubclip || a.duration > 0 || isImage(a.name)) continue;
     const f = path.join(localBase, a.category, a.name);
-    if (fs.existsSync(f)) items.push({ key: 'L:' + a.id, filePath: f });
+    if (nonEmpty(f)) items.push({ key: 'L:' + a.id, filePath: f });
   }
   for (const a of state.mainAssets) {
     if (a.duration > 0 || isImage(a.name)) continue;
     const f = path.join(mainBase, a.relPath);
-    if (fs.existsSync(f)) items.push({ key: 'M:' + a.id + '|' + a.relPath, filePath: f });
+    if (nonEmpty(f)) items.push({ key: 'M:' + a.id + '|' + a.relPath, filePath: f });
   }
   if (!items.length) return 0;
   const res = await job('probeDurations', { items: items, concurrency: 2 });
@@ -189,11 +209,13 @@ async function enrichDurations(broadcast) {
       const parts = r.key.slice(2).split('|');
       const a = state.mainAssets.find((x) => x.id === parts[0]);
       if (a) a.duration = r.duration;
-      try { setCachedDuration(parts[1], fs.statSync(path.join(mainBase, parts[1])), r.duration); } catch (e) {}
+      try { setCachedDuration(parts[1], fs.statSync(path.join(mainBase, parts[1])), r.duration); } catch (e) {
+        /* dosya ölçümden sonra silindi/taşındı: önbelleğe yazılmaz, sonraki taramada düşer */
+      }
     }
   }
   saveDurationCache();
-  try { persistence.saveLocalIndex(); } catch (e) {}
+  try { persistence.saveLocalIndex(); } catch (e) { log.error(`Local indeks kaydedilemedi: ${e.message}`, { err: e }); }
   _status.progress = null;
   pushLog('ok', 'Sure bilgileri guncellendi: ' + res.results.length + ' dosya (MAM worker).', 'mam');
   if (broadcast) broadcast();
@@ -210,7 +232,9 @@ async function enrichThumbs(broadcast) {
       if (!it) return;
       if (fs.existsSync(it.outPath)) { a.hasThumb = true; return; }
       items.push(it);
-    } catch (e) {}
+    } catch (e) {
+      log.warn(`Thumbnail işi hazırlanamadı: ${a.relPath || a.name} (${e.message})`, { assetId: a.id, err: e });
+    }
   };
   for (const a of state.mainAssets) consider(a, 'main');
   for (const a of state.localAssets) consider(a, 'local');
@@ -260,10 +284,14 @@ function probeFile(fullPath) {
 function enrich(broadcast) {
   _broadcast = broadcast || _broadcast;
   if (!worker) startWorker();
-  Promise.resolve()
-    .then(() => enrichDurations(broadcast))
-    .then(() => enrichThumbs(broadcast))
-    .catch((e) => pushLog('warn', 'MAM zenginlestirme hatasi: ' + e.message, 'mam'));
+  // Açılış, watch folder ya da periyodik taramadan gelen işler de bir kimlik alır;
+  // kullanıcı komutundan geldiyse onun kimliği korunur.
+  logger.runWith({ reqId: logger.context().reqId || logger.newId() }, () => {
+    Promise.resolve()
+      .then(() => enrichDurations(broadcast))
+      .then(() => enrichThumbs(broadcast))
+      .catch((e) => log.error(`MAM zenginleştirme hatası: ${e.message}`, { err: e }));
+  });
 }
 
 function rescanMain(broadcast) {

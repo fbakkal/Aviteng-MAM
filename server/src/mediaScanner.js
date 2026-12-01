@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const crypto = require('crypto');
-const { state } = require('./state');
+const { state, pushLog } = require('./state');
 
 // SÜRE ÖNBELLEĞİ — taramanın BLOKLAMAMASI için.
 //
@@ -24,7 +24,10 @@ function loadDurationCache() {
   if (_durCache) return _durCache;
   try {
     _durCache = require('./safeJson').readJsonSafe(durCachePath(), {}, 'Süre önbelleği (duration-cache.json)');
-  } catch (e) { _durCache = {}; }
+  } catch (e) {
+    pushLog('warn', `Süre önbelleği okunamadı, boş başlatılıyor: ${e.message}`, 'mam', null, { err: e });
+    _durCache = {};
+  }
   return _durCache;
 }
 
@@ -33,7 +36,9 @@ function saveDurationCache() {
   try {
     fs.mkdirSync(state.config.storage.cachePath, { recursive: true });
     require('./safeJson').writeJsonAtomic(durCachePath(), _durCache, false);
-  } catch (e) {}
+  } catch (e) {
+    pushLog('warn', `Süre önbelleği kaydedilemedi: ${e.message}`, 'mam', null, { err: e });
+  }
 }
 
 // Anahtar: yol + boyut + değişim zamanı. Dosya değişirse önbellek otomatik geçersiz olur.
@@ -76,7 +81,7 @@ function scanMain(basePath) {
     const catPath = path.join(basePath, catDir.name);
     let files = [];
     try { files = fs.readdirSync(catPath, { withFileTypes: true }).filter((f) => f.isFile()); }
-    catch (e) { continue; }
+    catch (e) { pushLog('warn', `Ana depo klasörü okunamadı: ${catDir.name} (${e.message})`, 'mam'); continue; }
     for (const f of files) {
       const ext = path.extname(f.name).toLowerCase();
       const isVideo = cfg.videoExtensions.includes(ext);
@@ -86,7 +91,10 @@ function scanMain(basePath) {
       // local depo ve metadata anahtarlarıyla eşleşmesi için tek biçim şart).
       const relPath = catDir.name + '/' + f.name;
       let st = null;
-      try { st = fs.statSync(path.join(catPath, f.name)); } catch (e) { continue; }
+      try { st = fs.statSync(path.join(catPath, f.name)); } catch (e) {
+        pushLog('debug', `Dosya bilgisi okunamadı, atlandı: ${catDir.name}/${f.name} (${e.message})`, 'mam');
+        continue;
+      }
       assets.push({
         id: mainIdFor(relPath),
         name: f.name,
