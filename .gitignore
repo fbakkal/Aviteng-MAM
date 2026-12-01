@@ -1,0 +1,20 @@
+# Bağımlılıklar ve derleme çıktıları (dağıtım paketinde scripts/paketle.sh üretir)
+node_modules/
+web/dist/
+dist/
+
+# Çalışma anı verisi — asla depoya girmemeli (parola özetleri, API anahtarları, içerik)
+config.json
+config.json.tmp
+cache/
+storage/
+logs/
+runtime/
+windows/.durdur
+
+# Editör / işletim sistemi
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

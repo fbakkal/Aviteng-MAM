@@ -1,0 +1,55 @@
+# Her push ve pull request'te: sözdizimi, arayüz derlemesi, betik denetimi ve
+# gerçek ffmpeg klipleriyle uçtan uca test.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            web/package-lock.json
+
+      - name: Sistem araçları (ffmpeg, shellcheck)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg shellcheck
+
+      - name: Bağımlılıklar
+        run: |
+          npm ci --prefix server --omit=dev --no-audit --no-fund
+          npm ci --prefix web --no-audit --no-fund
+
+      - name: Sunucu sözdizimi (node --check)
+        run: for f in server/src/*.js windows/*.js tests/*.js; do node --check "$f"; done
+
+      - name: Arayüz derlemesi
+        run: npm run build --prefix web
+
+      - name: Betik denetimi (shellcheck)
+        run: shellcheck linux/*.sh scripts/*.sh
+
+      - name: Windows betikleri (ASCII + CRLF)
+        run: |
+          for f in windows/*.bat; do
+            if LC_ALL=C grep -q '[^[:print:][:space:]]' "$f"; then echo "::error file=$f::ASCII dışı karakter"; exit 1; fi
+            if ! grep -q $'\r$' "$f"; then echo "::error file=$f::CRLF değil"; exit 1; fi
+          done
+
+      - name: Uçtan uca test
+        run: node tests/e2e.js

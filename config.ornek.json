@@ -1,0 +1,81 @@
+{
+  "server": {
+    "port": 4100,
+    "host": "0.0.0.0",
+    "name": "MAM-1"
+  },
+  "paths": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe"
+  },
+  "storage": {
+    "mainPath": "./storage/main",
+    "localPath": "./storage/local",
+    "cachePath": "./cache",
+    "videoExtensions": [
+      ".mp4",
+      ".mov",
+      ".mkv",
+      ".ts",
+      ".mxf"
+    ],
+    "imageExtensions": [
+      ".png",
+      ".jpg",
+      ".jpeg"
+    ],
+    "allowDelete": true
+  },
+  "mam": {
+    "watchFolder": true,
+    "rescanIntervalMin": 0,
+    "thumbnails": {
+      "enabled": true,
+      "atSec": 3,
+      "width": 320,
+      "quality": 4
+    },
+    "subclipMinSec": 1
+  },
+  "api": {
+    "keys": []
+  },
+  "auth": {
+    "sessionHours": 12,
+    "permissionKeys": [
+      "mam",
+      "mam_delete",
+      "settings"
+    ],
+    "users": [
+      {
+        "id": "u-admin",
+        "username": "admin",
+        "role": "admin",
+        "salt": "CHANGE_ME",
+        "hash": "",
+        "permissions": [
+          "mam",
+          "mam_delete",
+          "settings"
+        ]
+      },
+      {
+        "id": "u-op",
+        "username": "operator",
+        "role": "operator",
+        "salt": "CHANGE_ME",
+        "hash": "",
+        "permissions": [
+          "mam"
+        ]
+      }
+    ]
+  },
+  "logging": {
+    "toFile": true,
+    "dir": "./logs",
+    "level": "info",
+    "keepInMemory": 500
+  }
+}

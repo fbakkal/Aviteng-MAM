@@ -1,0 +1,54 @@
+# 'v1.2.3' biçiminde etiket gönderilince dağıtım paketini üretir ve GitHub
+# Release'e ekler. Paket internetsiz VM kurulumu için server/node_modules ve
+# derlenmiş arayüzü içerir.
+#
+#   git tag v1.0.1 && git push origin v1.0.1
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Sürüm etiketle eşleşiyor mu?
+        run: |
+          V="$(node -p "require('./server/package.json').version")"
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Etiket $GITHUB_REF_NAME, package.json $V"; exit 1; }
+
+      - name: Araçlar
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg shellcheck zip
+
+      - name: Bağımlılıklar
+        run: |
+          npm ci --prefix server --omit=dev --no-audit --no-fund
+          npm ci --prefix web --no-audit --no-fund
+
+      - name: Test
+        run: node tests/e2e.js
+
+      - name: Paket
+        run: bash scripts/paketle.sh
+
+      - name: Sürüm notu (CHANGELOG'dan)
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="$V" '$0 ~ "^## "v" " {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notlar.md
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/playout-mam-*.zip \
+            --title "Playout MAM $GITHUB_REF_NAME" --notes-file notlar.md
