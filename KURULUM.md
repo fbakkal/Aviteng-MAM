@@ -96,6 +96,59 @@ içine koyun. `kur.sh` bunları otomatik kullanır.
 
 ---
 
+## Veritabanı VM'i (PostgreSQL 18)
+
+Üretim ve test için önerilen yapı iki VM'dir: **MAM VM** ve **veritabanı VM'i**. Boyutlar
+için bkz. `SISTEM-GEREKSINIMLERI-VM.md`.
+
+> v1.0.1 henüz veritabanını kullanmaz; MAM'ın PostgreSQL'e bağlanması v1.1 ile gelir.
+> Veritabanı VM'ini şimdi kurmak, v1.1'de yalnızca bağlantı bilgisini girmeyi sağlar.
+
+**1. VM:** Ubuntu Server 26.04 LTS (minimal, OpenSSH), sabit IP. İki disk: 40 GB sistem,
+50 GB veritabanı (SSD, thick provisioned).
+
+**2. Veritabanı diskini bağlayın — betikten ÖNCE.** PostgreSQL kurulunca veriyi
+`/var/lib/postgresql` altına yazar; disk sonradan bağlanırsa veri sistem diskinde kalır.
+```bash
+lsblk                                   # veritabanı diski genelde sdb
+sudo mkfs.ext4 -L pgdata /dev/sdb
+sudo mkdir -p /var/lib/postgresql
+echo 'LABEL=pgdata /var/lib/postgresql ext4 defaults,noatime 0 2' | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload && sudo mount -a && df -h /var/lib/postgresql
+```
+
+**3. Güvenlik duvarı (önerilir):**
+```bash
+sudo ufw allow OpenSSH
+sudo ufw enable
+```
+
+**4. Kurulum** — paketi kopyalayıp açın, MAM VM'inin IP adresini verin:
+```bash
+unzip playout-mam-*.zip && cd playout-mam
+sudo MAM_IP=<MAM-VM-IP> bash linux/db-kur.sh
+```
+Betik PostgreSQL 18'i resmî PostgreSQL deposundan kurar (internet gerekir), `mam`
+veritabanını ve kullanıcısını oluşturur, belleğe göre ayar yapar, 5432'yi **yalnızca MAM
+VM'ine ve yalnızca SSL ile** açar, her gece 02:30'da yedek alır (14 gün saklar).
+Tekrar çalıştırılabilir; mevcut veritabanı ve parola korunur.
+
+**5. Bağlantı bilgisi** (gizlidir, yalnızca root okur):
+```bash
+sudo cat /root/mam-db-baglanti.txt
+```
+
+**6. MAM VM'inden bağlantıyı deneyin:**
+```bash
+sudo apt install -y postgresql-client
+psql "postgresql://mam@<DB-VM-IP>:5432/mam?sslmode=require" -c 'select version()'
+```
+`PostgreSQL 18...` satırı görünüyorsa veritabanı hazırdır.
+
+**Yedekler:** `/var/backups/playout-mam-db/` — bu klasörü NAS'a da kopyalayın (aynı VM'deki
+yedek, VM kaybında işe yaramaz). Elle yedek: `sudo -u postgres playout-mam-db-yedek`.
+Geri yükleme: `sudo -u postgres pg_restore --clean -d mam <dosya>.dump`.
+
 ## Ağ paylaşımı (ana depo)
 
 MAM ana depoya yalnızca okuma yapar; paylaşım **salt-okunur** bağlanabilir.

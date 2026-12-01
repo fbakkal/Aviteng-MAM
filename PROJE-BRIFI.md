@@ -31,8 +31,9 @@ Medya Varlık Yönetimi (MAM) sistemi. Başlangıçta bir playout otomasyonunun 
 Node.js 24 LTS (en az 20), Express 4, ws; React 18 + Vite 5, lucide-react; ffmpeg/ffprobe.
 Veritabanı henüz yok — **PostgreSQL 18, v1.1 hedefi** (yol haritasında öne alındı). Port 4100.
 
-Hedef ortam: **Ubuntu Server 26.04 LTS** VM. Test: tek VM (MAM + PostgreSQL), 4 vCPU / 8 GB.
-Üretim: MAM VM + ayrı DB VM (5432 yalnızca MAM'a açık).
+Hedef ortam: **Ubuntu Server 26.04 LTS**, baştan **iki VM** (karar: Aralık 2026): MAM VM +
+ayrı DB VM. DB VM `linux/db-kur.sh` ile kurulur (PostgreSQL 18, `mam` db/kullanıcı,
+yalnızca MAM IP'sinden hostssl + scram, gece pg_dump). Bağlantı: `/root/mam-db-baglanti.txt`.
 
 ## Klasörler
 
@@ -78,4 +79,5 @@ TLS yok · denetim izi yok.
 ## Sıradaki adım
 
 v1.1 PostgreSQL: şema + migration, veri erişim katmanı, JSON → DB geçiş aracı, oturumlar DB'de,
-kur.sh'ye PostgreSQL kurulumu. Ardından v1.2 iş kuyruğu + proxy.
+Ayarlar > Veritabanı ekranı (uzak DB'ye bağlantı; db-kur.sh'nin ürettiği bilgilerle).
+Ardından v1.2 iş kuyruğu + proxy.

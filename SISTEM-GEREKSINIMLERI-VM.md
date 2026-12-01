@@ -12,8 +12,9 @@ Bu sayfadaki rakamlar tahmin değil, paket üzerinde yapılan ölçümlerdir (bk
 
 ## Önerilen mimari
 
-Hedef: profesyonel, veritabanlı ve büyüyebilen bir kurulum. Üç aşama var; **test için tek
-VM yeterli**, üretimde veritabanı ayrı VM'e alınır. Uygulama veritabanı adresini ayardan
+Hedef: profesyonel, veritabanlı ve büyüyebilen bir kurulum. **Önerilen: baştan iki VM**
+(MAM + ayrı veritabanı); test ortamı üretimin birebir provası olur. Kaynak kısıtlıysa test
+tek VM'de de yapılabilir. Uygulama veritabanı adresini ayardan
 okuyacağı için testten üretime geçerken kod veya veri biçimi değişmez — yalnızca adres.
 
 ```
@@ -62,7 +63,13 @@ düzeltmesi içerir; `apt upgrade` ile, veri dökümü gerekmeden uygulanır.
 
 ## VM boyutları
 
-### Test — tek VM (MAM + PostgreSQL aynı makinede)
+### Test — iki VM (önerilen)
+
+Üretim tablosundaki iki VM'in küçük hali: **MAM VM** 4 vCPU / 8 GB / 40 GB + local depo
+diski (200 GB ile başlanabilir); **DB VM** 2 vCPU / 4–8 GB / 40 GB + 20–50 GB veritabanı
+diski. Kurulum: `KURULUM.md > Veritabanı VM'i` (`linux/db-kur.sh`).
+
+### Test — tek VM (alternatif: MAM + PostgreSQL aynı makinede)
 
 | Kaynak | Değer |
 |---|---|

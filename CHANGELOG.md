@@ -9,6 +9,10 @@ Sürümleme: [anlamsal sürümleme](https://semver.org/lang/tr/) — `ANA.ALT.YA
   betik denetimi ve uçtan uca test; Node 22 ve 24), etiketle otomatik Release paketi.
 - `tests/e2e.js`: test kliplerini ffmpeg ile kendisi üretir; `npm test --prefix server`.
 - `CONTRIBUTING.md`, hata/özellik şablonları, `.gitattributes`, `.editorconfig`.
+- `linux/db-kur.sh`: ayrı veritabanı VM'i kurulumu — PostgreSQL 18 (resmî apt deposu),
+  `mam` veritabanı/kullanıcısı, yalnızca MAM VM'inden ve yalnızca SSL ile erişim
+  (`hostssl` + scram-sha-256), belleğe göre ayar, ufw kuralı, gece yedeği (systemd timer,
+  14 gün). Tekrar çalıştırılabilir.
 
 ### Değişenler
 - `SISTEM-GEREKSINIMLERI-VM.md`: Ubuntu Server 26.04 LTS önerisi, test (tek VM) ve üretim
