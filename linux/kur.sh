@@ -53,7 +53,7 @@ node_major() { "$1" -e 'console.log(parseInt(process.versions.node))' 2>/dev/nul
 if [[ -z "$NODE_BIN" ]]; then
   if ! command -v node >/dev/null 2>&1; then
     echo "Node.js kuruluyor..."
-    if [[ "$PKG" == apt ]]; then apt-get update -qq && apt-get install -y -qq nodejs || true
+    if [[ "$PKG" == apt ]]; then { apt-get update -qq && apt-get install -y -qq nodejs; } || true
     elif [[ "$PKG" == dnf ]]; then dnf install -y -q nodejs || true; fi
   fi
   if command -v node >/dev/null 2>&1 && [[ $(node_major "$(command -v node)") -ge 18 ]]; then
